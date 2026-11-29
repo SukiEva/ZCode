@@ -26,6 +26,12 @@ export interface IOAuthService {
   /** 获取可用 provider 列表（仅返回 enabled=true） */
   getProviders(): Promise<OAuthProviderMeta[]>;
 
+  signInWithPassword?(input: {
+    provider: OAuthProviderId;
+    username: string;
+    password: string;
+  }): Promise<OAuthCallbackResult | null>;
+
   /** 获取当前 active provider */
   getActiveProvider(): Promise<OAuthProviderId | null>;
 

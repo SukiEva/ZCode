@@ -85,6 +85,7 @@ export interface OAuthProviderMeta {
   displayName: string;
   enabled: boolean;
   order: number;
+  loginMethods?: readonly ("sso" | "password")[];
 }
 
 /** 发起 OAuth 请求 */

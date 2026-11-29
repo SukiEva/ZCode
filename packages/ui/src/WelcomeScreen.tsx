@@ -9,6 +9,7 @@ import { LoaderCircle, TriangleAlertIcon } from "lucide-react";
 import {
   type OAuthProviderMeta,
   BIGMODEL_PROVIDER_ID,
+  desktopEnterpriseConfig,
   ZAI_PROVIDER_ID,
   ZAI_CN_PROVIDER_ID,
 } from "@zcode/shared";
@@ -161,31 +162,33 @@ export function WelcomeScreen({ onComplete }: WelcomeScreenProps) {
             <LoginPanel active onComplete={onComplete} />
           </section>
         </div>
-        <footer className="pointer-events-none flex shrink-0 flex-col items-center gap-2 text-center text-ui-xs text-foreground-subtle">
-          <p className="flex flex-wrap items-center justify-center gap-x-1">
-            <span>{intl.formatMessage({ id: "login.agreement.prefix" })}</span>
-            <button
-              type="button"
-              className="pointer-events-auto rounded-sm underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => {
-                void platform.openExternal(LOGIN_TERMS_URL);
-              }}
-            >
-              {intl.formatMessage({ id: "login.agreement.terms" })}
-            </button>
-            <span>{intl.formatMessage({ id: "login.agreement.conjunction" })}</span>
-            <button
-              type="button"
-              className="pointer-events-auto rounded-sm underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => {
-                void platform.openExternal(LOGIN_PRIVACY_URL);
-              }}
-            >
-              {intl.formatMessage({ id: "login.agreement.privacy" })}
-            </button>
-          </p>
-          <p>{intl.formatMessage({ id: "login.copyright" })}</p>
-        </footer>
+        {!desktopEnterpriseConfig && (
+          <footer className="pointer-events-none flex shrink-0 flex-col items-center gap-2 text-center text-ui-xs text-foreground-subtle">
+            <p className="flex flex-wrap items-center justify-center gap-x-1">
+              <span>{intl.formatMessage({ id: "login.agreement.prefix" })}</span>
+              <button
+                type="button"
+                className="pointer-events-auto rounded-sm underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => {
+                  void platform.openExternal(LOGIN_TERMS_URL);
+                }}
+              >
+                {intl.formatMessage({ id: "login.agreement.terms" })}
+              </button>
+              <span>{intl.formatMessage({ id: "login.agreement.conjunction" })}</span>
+              <button
+                type="button"
+                className="pointer-events-auto rounded-sm underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => {
+                  void platform.openExternal(LOGIN_PRIVACY_URL);
+                }}
+              >
+                {intl.formatMessage({ id: "login.agreement.privacy" })}
+              </button>
+            </p>
+            <p>{intl.formatMessage({ id: "login.copyright" })}</p>
+          </footer>
+        )}
       </div>
     </main>
   );
@@ -219,6 +222,7 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
   const { intl, locale, setLocalePreference } = useZCodeIntl();
   const {
     startLogin,
+    signInWithPassword,
     cancel,
     reset,
     status,
@@ -238,6 +242,8 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
   const clearLoginEntryRequest = useZCodeStore((s) => s.clearLoginEntryRequest);
   const markLoginEntryAttemptStatus = useZCodeStore((s) => s.markLoginEntryAttemptStatus);
   const [loginMode, setLoginMode] = useState<"providers" | "apiKey">("providers");
+  const [passwordPending, setPasswordPending] = useState(false);
+  const [passwordFailed, setPasswordFailed] = useState(false);
   const [loginRegion, setLoginRegion] = useState<SingleLoginRegion>(() =>
     resolveLoginRegionForLocale(locale),
   );
@@ -290,9 +296,15 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
   );
 
   const visibleProviders = useMemo(() => resolveVisibleLoginProviders(providers), [providers]);
+  const enterpriseProvider = desktopEnterpriseConfig
+    ? visibleProviders.find((provider) => provider.enabled && provider.loginMethods)
+    : undefined;
   const loginProvider = useMemo(
-    () => resolveSingleLoginProvider(visibleProviders, loginRegion),
-    [visibleProviders, loginRegion],
+    () =>
+      desktopEnterpriseConfig
+        ? (enterpriseProvider?.id ?? null)
+        : resolveSingleLoginProvider(visibleProviders, loginRegion),
+    [visibleProviders, loginRegion, enterpriseProvider?.id],
   );
 
   // 语言可能在挂载后才解析完成（如 system 偏好）；用户未手动切换区域前，让区域跟随语言。
@@ -504,54 +516,114 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
 
             {!loadingProviders ? (
               <div className="flex flex-col items-center">
-                <Button
-                  variant="default"
-                  className="h-11 w-full rounded-lg text-ui-base font-medium"
-                  size="lg"
-                  data-testid={TID_OAUTH_LOGIN_BUTTON}
-                  disabled={!loginProvider}
-                  onClick={() => {
-                    if (loginProvider) void startTrackedLogin(loginProvider);
-                  }}
-                >
-                  <span className="min-w-0 truncate">
-                    {intl.formatMessage({ id: "login.singleLogin.browserButton" })}
-                  </span>
-                </Button>
-                <Button
-                  variant="outline"
-                  className="mt-2.5 h-10 w-full rounded-lg text-ui-base font-medium"
-                  size="lg"
-                  data-testid={TID_LOGIN_USE_API_KEY_BUTTON}
-                  onClick={() => {
-                    setLoginMode("apiKey");
-                  }}
-                >
-                  {intl.formatMessage({ id: "login.useApiKey" })}
-                </Button>
-                {/* 当前区域停用时仍保留切换入口，不能把用户锁在不可用区域。 */}
-                <div className="mt-4 flex h-7 w-full items-center justify-center">
-                  <button
-                    type="button"
-                    className="rounded-md px-2 text-ui-sm text-foreground-subtle underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    data-testid={TID_LOGIN_REGION_SWITCH}
+                {(!enterpriseProvider || enterpriseProvider.loginMethods?.includes("sso")) && (
+                  <Button
+                    variant="default"
+                    className="h-11 w-full rounded-lg text-ui-base font-medium"
+                    size="lg"
+                    data-testid={TID_OAUTH_LOGIN_BUTTON}
+                    disabled={!loginProvider || passwordPending}
                     onClick={() => {
-                      const nextRegion = loginRegion === "domestic" ? "global" : "domestic";
-                      // 用户手动切换后，区域不再跟随后续语言变化。
-                      loginRegionUserSelectedRef.current = true;
-                      setLoginRegion(nextRegion);
-                      // 区域切换与界面语言联动：国内入口使用中文，海外入口使用英文。
-                      setLocalePreference(nextRegion === "domestic" ? "zh-CN" : "en-US");
+                      if (loginProvider) void startTrackedLogin(loginProvider);
                     }}
                   >
-                    {intl.formatMessage({
-                      id:
-                        loginRegion === "domestic"
-                          ? "login.singleLogin.switchToGlobal"
-                          : "login.singleLogin.switchToDomestic",
-                    })}
-                  </button>
-                </div>
+                    <span className="min-w-0 truncate">
+                      {intl.formatMessage({ id: "login.singleLogin.browserButton" })}
+                    </span>
+                  </Button>
+                )}
+                {!desktopEnterpriseConfig && (
+                  <Button
+                    variant="outline"
+                    className="mt-2.5 h-10 w-full rounded-lg text-ui-base font-medium"
+                    size="lg"
+                    data-testid={TID_LOGIN_USE_API_KEY_BUTTON}
+                    onClick={() => {
+                      setLoginMode("apiKey");
+                    }}
+                  >
+                    {intl.formatMessage({ id: "login.useApiKey" })}
+                  </Button>
+                )}
+                {/* 当前区域停用时仍保留切换入口，不能把用户锁在不可用区域。 */}
+                {!desktopEnterpriseConfig && (
+                  <div className="mt-4 flex h-7 w-full items-center justify-center">
+                    <button
+                      type="button"
+                      className="rounded-md px-2 text-ui-sm text-foreground-subtle underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      data-testid={TID_LOGIN_REGION_SWITCH}
+                      onClick={() => {
+                        const nextRegion = loginRegion === "domestic" ? "global" : "domestic";
+                        // 用户手动切换后，区域不再跟随后续语言变化。
+                        loginRegionUserSelectedRef.current = true;
+                        setLoginRegion(nextRegion);
+                        // 区域切换与界面语言联动：国内入口使用中文，海外入口使用英文。
+                        setLocalePreference(nextRegion === "domestic" ? "zh-CN" : "en-US");
+                      }}
+                    >
+                      {intl.formatMessage({
+                        id:
+                          loginRegion === "domestic"
+                            ? "login.singleLogin.switchToGlobal"
+                            : "login.singleLogin.switchToDomestic",
+                      })}
+                    </button>
+                  </div>
+                )}
+                {enterpriseProvider?.loginMethods?.includes("password") && (
+                  <form
+                    className="mt-3 grid w-full gap-2"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      if (passwordPending) return;
+                      const form = event.currentTarget;
+                      const data = new FormData(form);
+                      const username = String(data.get("username") ?? "");
+                      const password = String(data.get("password") ?? "");
+                      form.reset();
+                      setPasswordFailed(false);
+                      setPasswordPending(true);
+                      try {
+                        if (!(await signInWithPassword(enterpriseProvider.id, username, password)))
+                          setPasswordFailed(true);
+                      } catch {
+                        setPasswordFailed(true);
+                      } finally {
+                        setPasswordPending(false);
+                      }
+                    }}
+                  >
+                    <label className="grid gap-1 text-ui-sm">
+                      {intl.formatMessage({ id: "login.enterprise.username" })}
+                      <input
+                        className="rounded-md border bg-background px-3 py-2 text-ui-base"
+                        name="username"
+                        autoComplete="username"
+                        required
+                      />
+                    </label>
+                    <label className="grid gap-1 text-ui-sm">
+                      {intl.formatMessage({ id: "login.enterprise.password" })}
+                      <input
+                        className="rounded-md border bg-background px-3 py-2 text-ui-base"
+                        name="password"
+                        type="password"
+                        autoComplete="current-password"
+                        required
+                      />
+                    </label>
+                    {passwordFailed && (
+                      <Alert variant="warning">
+                        <AlertDescription>
+                          {intl.formatMessage({ id: "login.enterprise.failed" })}
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    <Button type="submit" disabled={passwordPending}>
+                      {intl.formatMessage({ id: "login.enterprise.signIn" })}
+                    </Button>
+                  </form>
+                )}
               </div>
             ) : null}
           </div>

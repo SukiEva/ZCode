@@ -34,6 +34,17 @@ export function useOAuth() {
   const loginAttemptRef = useRef(0);
   const providerRefreshRef = useRef(0);
   const setOAuthPollingActive = useZCodeStore((state) => state.setOAuthPollingActive);
+  const setUser = useZCodeStore((state) => state.setUser);
+
+  const signInWithPassword = useCallback(
+    async (provider: OAuthProviderId, username: string, password: string): Promise<boolean> => {
+      const result = await oauthService.signInWithPassword?.({ provider, username, password });
+      if (result?.kind !== "session") return false;
+      setUser(result.userInfo);
+      return true;
+    },
+    [oauthService, setUser],
+  );
 
   const refreshProviders = useCallback(async () => {
     const refresh = ++providerRefreshRef.current;
@@ -173,6 +184,7 @@ export function useOAuth() {
   }, [refreshProviders]);
 
   return {
+    signInWithPassword,
     startLogin,
     cancel,
     reset,

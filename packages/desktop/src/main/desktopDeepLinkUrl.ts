@@ -1,5 +1,8 @@
-const DEEP_LINK_SCHEME = "zcode";
-const DEEP_LINK_RE = /\bzcode:(?:\/\/|\/)?[^\s"'<>]+/i;
+import { desktopEnterpriseConfig } from "@zcode/shared";
+
+const DEEP_LINK_SCHEME = desktopEnterpriseConfig?.protocol ?? "zcode";
+const escapedScheme = DEEP_LINK_SCHEME.replace(/[^a-z0-9]/g, "\\$&");
+const DEEP_LINK_RE = new RegExp(String.raw`\b${escapedScheme}:(?:\/\/|\/)?[^\s"'<>]+`, "i");
 const OAUTH_CALLBACK_HOSTS = new Set(["oauth"]);
 const PAYMENT_CALLBACK_HOST = "payment";
 const WORKSPACE_OPEN_HOST = "workspace";

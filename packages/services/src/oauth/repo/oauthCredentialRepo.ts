@@ -49,6 +49,10 @@ function refreshTokenKey(provider: OAuthProviderId): string {
   return `oauth:${provider}:refresh_token`;
 }
 
+function expiresAtKey(provider: OAuthProviderId): string {
+  return `oauth:${provider}:expires_at`;
+}
+
 function userInfoKey(provider: OAuthProviderId): string {
   return `oauth:${provider}:user_info`;
 }
@@ -220,6 +224,7 @@ export class OAuthCredentialRepo {
       ...this.knownProviderIds.flatMap((provider) => [
         accessTokenKey(provider),
         refreshTokenKey(provider),
+        expiresAtKey(provider),
         userInfoKey(provider),
       ]),
     ];
@@ -241,7 +246,12 @@ export class OAuthCredentialRepo {
         ZCODE_JWT_TOKEN_KEY,
         SESSION_REVISION_KEY,
         ...(provider
-          ? [accessTokenKey(provider), refreshTokenKey(provider), userInfoKey(provider)]
+          ? [
+              accessTokenKey(provider),
+              refreshTokenKey(provider),
+              expiresAtKey(provider),
+              userInfoKey(provider),
+            ]
           : []),
       ];
       try {
@@ -284,6 +294,7 @@ export class OAuthCredentialRepo {
     const accessToken = snapshot[accessTokenKey(provider)];
     if (!accessToken) return null;
     const refreshToken = snapshot[refreshTokenKey(provider)];
+    const expiresAt = Number(snapshot[expiresAtKey(provider)]);
     const zcodeJwtToken = snapshot[ZCODE_JWT_TOKEN_KEY];
     let linkedBigModel: OAuthTokenSet["linkedBigModel"];
     try {
@@ -304,6 +315,7 @@ export class OAuthCredentialRepo {
       accessToken,
       ...(linkedBigModel ? { linkedBigModel } : {}),
       ...(refreshToken ? { refreshToken } : {}),
+      ...(expiresAt > 0 && Number.isFinite(expiresAt) ? { expiresAt } : {}),
       ...(zcodeJwtToken ? { zcodeJwtToken } : {}),
     };
   }
@@ -446,6 +458,7 @@ export class OAuthCredentialRepo {
         : null,
       [accessTokenKey(provider)]: tokenSet.accessToken,
       [refreshTokenKey(provider)]: tokenSet.refreshToken ?? null,
+      [expiresAtKey(provider)]: tokenSet.expiresAt ? String(tokenSet.expiresAt) : null,
       [userInfoKey(provider)]: JSON.stringify(
         isZaiOAuthProvider(provider) && profile.rawProfile ? profile.rawProfile : profile,
       ),
@@ -617,6 +630,7 @@ export class OAuthCredentialRepo {
       {
         [accessTokenKey(provider)]: tokenSet.accessToken,
         [refreshTokenKey(provider)]: tokenSet.refreshToken ?? null,
+        [expiresAtKey(provider)]: tokenSet.expiresAt ? String(tokenSet.expiresAt) : null,
         [ZCODE_JWT_TOKEN_KEY]: tokenSet.zcodeJwtToken ?? null,
         [SESSION_REVISION_KEY]: randomUUID(),
       },
@@ -715,6 +729,7 @@ export class OAuthCredentialRepo {
       {
         [accessTokenKey(provider)]: null,
         [refreshTokenKey(provider)]: null,
+        [expiresAtKey(provider)]: null,
         [userInfoKey(provider)]: null,
         [SESSION_REVISION_KEY]: randomUUID(),
       },

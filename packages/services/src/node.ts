@@ -226,6 +226,7 @@ export { createProjectWorkspaceNavigation } from "#src/project-workspace-navigat
 export { createBotsService } from "./bots/botsService.js";
 export { createFileWatcherService } from "./fileWatcher/fileWatcherService.js";
 export { createOAuthService } from "./oauth/oauthService.js";
+export type { EnterpriseIdentityAdapter } from "./oauth/providers/providerAdapter.js";
 export { createOAuthProviderLogoutHandler } from "./oauth/oauthProviderLogout.js";
 export { OAuthCredentialRepo } from "./oauth/repo/oauthCredentialRepo.js";
 export { createTelemetryCore, ensureTelemetryDeviceMid } from "./telemetry/telemetryCore.js";
@@ -505,6 +506,7 @@ export type { BotProjectConnection } from "#src/bot-project-runtime/contract.js"
 import type { SessionMessageSendRequested } from "#src/session/sessionMailbox.js";
 import { createFileWatcherService } from "./fileWatcher/fileWatcherService.js";
 import { createOAuthService } from "./oauth/oauthService.js";
+import type { EnterpriseIdentityAdapter } from "./oauth/providers/providerAdapter.js";
 import {
   isOAuthBusinessRequest,
   resolveOAuthBusinessCredentialValidationRequest,
@@ -1254,7 +1256,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * @param options.parentPort - Electron host process 的 parentPort，
  *        用于 BroadcastService 跨窗口中转。传 null 则广播为空操作。
  */
+export interface EnterpriseHostAdapter {
+  identity: EnterpriseIdentityAdapter;
+}
+
 export function createLocalServices(options: {
+  enterprise?: EnterpriseHostAdapter;
   /** Desktop 注入 Main 的私有加解密桥；系统主密钥不进入 Host/CLI。 */
   credentialCipherProvider?: CredentialCipher;
   /** 已鉴权 Desktop stdio 连接提供的私有回查频道；不作为公共 service 暴露。 */
@@ -2408,6 +2415,14 @@ export function createLocalServices(options: {
   const worktreeRemovalGate = createWorktreeRemovalGate();
   const zcodeAgentService = createZCodeAgentService({
     credentialCipherProvider,
+    ...(options.enterprise
+      ? {
+          requireEnterpriseSession: async () => {
+            const session = await oauthService.restoreCachedSessionState();
+            if (session.status !== "authenticated") throw new Error("enterprise.login_required");
+          },
+        }
+      : {}),
     reportPluginTelemetryEvent: options?.reportPluginTelemetryEvent,
     runSessionOperation: (target, operation) =>
       worktreeRemovalGate.runSessionOperation(
@@ -2883,6 +2898,7 @@ export function createLocalServices(options: {
   const oauthService = createOAuthService(credentialService, {
     captureCredentialGuard: () => credentialService.captureRecoveryGuard(),
     apiClient,
+    ...(options.enterprise ? { adapters: [options.enterprise.identity] } : {}),
     onProviderLogout: handleOAuthProviderLogout,
   });
   associatedProfileRefreshRef.current = async (expected) => {

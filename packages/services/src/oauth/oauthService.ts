@@ -9,6 +9,7 @@ import {
   ZAI_PROVIDER_ID,
   ZAI_CN_PROVIDER_ID,
   isBuiltinOAuthProvider,
+  OAUTH_SESSION_REVISION_KEY,
   isZaiOAuthProvider,
   type OAuthCallbackResult,
   type OAuthAccountAvailability,
@@ -56,6 +57,7 @@ const log = (...args: unknown[]) =>
 const serviceLog = createServiceLogger("oauthService");
 
 interface PendingState {
+  abort?: AbortController;
   credentialGuard?: CredentialFileGuard;
   state: string;
   provider: OAuthProviderId;
@@ -141,6 +143,7 @@ export class OAuthService implements IOAuthService {
   private oauthFlowStartGeneration = 0;
   private oauthFlowStartProvider: OAuthProviderId | null = null;
   private oauthSessionGeneration = 0;
+  private enterpriseRefresh?: Promise<void>;
   private sessionMutationQueue: Promise<unknown> = Promise.resolve();
   private recentlyCompletedPollingState: {
     credentialGuard?: CredentialFileGuard;
@@ -311,6 +314,31 @@ export class OAuthService implements IOAuthService {
       // 这里改为优先读取登录成功时持久化的 user_info，只要用户没有手动退出，就按缓存恢复展示态。
       log("restoreCachedSession skipped: missing cached user profile:", activeProvider);
       return { status: "signed-out" };
+    }
+
+    if (adapter.meta.loginMethods) {
+      const token = this.repo.tokenSetFromSnapshot(snapshot, activeProvider);
+      const jwtExpiry = resolveJwtExpiration(token?.accessToken ?? "", this.now());
+      const expiresAt =
+        token?.expiresAt ?? (jwtExpiry.kind === "unknown" ? 0 : jwtExpiry.expiresAt);
+      if (expiresAt > this.now()) return { status: "authenticated", userInfo: toUserInfo(profile) };
+      if (token?.refreshToken && adapter.refreshToken) {
+        this.enterpriseRefresh ??= this.refreshTokenInternal(activeProvider).finally(() => {
+          this.enterpriseRefresh = undefined;
+        });
+        try {
+          await this.enterpriseRefresh;
+          const latest = await this.repo.loadSessionSnapshot();
+          if (latest[OAUTH_SESSION_REVISION_KEY] !== snapshot[OAUTH_SESSION_REVISION_KEY])
+            return this.restoreCachedSessionStateInternal();
+        } catch {
+          // 到期会话续期失败时先撤销当前准入，不能继续使用旧身份。
+        }
+      }
+      if (!(await this.repo.clearActiveSession(snapshot)))
+        return this.restoreCachedSessionStateInternal();
+      this.sessionChanges.fire("signed-out");
+      return { status: "reauthentication-required", reason: "jwt-expired" };
     }
 
     const tokens = [
@@ -512,6 +540,21 @@ export class OAuthService implements IOAuthService {
     expected: Readonly<Record<string, string | null>>,
     isStillCurrent: () => boolean,
   ): Promise<void> {
+    if (this.adapters.get(provider)?.meta.loginMethods) {
+      const jwtExpiry = resolveJwtExpiration(tokenSet.accessToken, this.now());
+      const expiresAt =
+        tokenSet.expiresAt ?? (jwtExpiry.kind === "unknown" ? 0 : jwtExpiry.expiresAt);
+      if (
+        !tokenSet.accessToken?.trim() ||
+        !Number.isFinite(expiresAt) ||
+        expiresAt <= this.now() ||
+        !profile.id?.trim() ||
+        !profile.username?.trim() ||
+        !profile.displayName?.trim()
+      ) {
+        throw new Error("enterprise.login_invalid_response");
+      }
+    }
     const committed = await this.repo.commitSession(
       expected,
       provider,
@@ -1019,7 +1062,22 @@ export class OAuthService implements IOAuthService {
 
   private async startOAuthInternal(provider: OAuthProviderId): Promise<OAuthStartResponse> {
     const adapter = this.getEnabledAdapter(provider);
+    if (adapter.meta.loginMethods && !adapter.meta.loginMethods.includes("sso"))
+      throw new Error("enterprise.login_method_unavailable");
+    const pending = await this.startPendingSession(adapter.providerId);
+    return {
+      provider: adapter.providerId,
+      authorizeUrl: adapter.buildAuthorizeUrl({
+        providerId: adapter.providerId,
+        state: pending.state,
+        redirectUri: adapter.redirectUri,
+        now: this.now,
+      }),
+      state: pending.state,
+    };
+  }
 
+  private async startPendingSession(provider: OAuthProviderId): Promise<PendingState> {
     // 同窗口快速连续点击不同 provider 时，旧 state 如果不先取消，
     // 两条并发流程会共享同一回调通道，导致后回调抢占前回调并触发 state 错配。
     const start = await this.runSessionMutation(async () => {
@@ -1044,27 +1102,42 @@ export class OAuthService implements IOAuthService {
       });
     }, OAUTH_TIMEOUT_MS);
 
-    this.pendingState = {
+    const pending: PendingState = {
       credentialGuard: start.credentialGuard,
       state,
       expectedSession: start.expectedSession,
-      provider: adapter.providerId,
+      provider,
       timeout,
       phase: "awaiting-attribution-or-code",
     };
 
-    const authorizeUrl = adapter.buildAuthorizeUrl({
-      providerId: adapter.providerId,
-      state,
-      redirectUri: adapter.redirectUri,
-      now: this.now,
-    });
+    this.pendingState = pending;
+    return pending;
+  }
 
-    return {
-      provider: adapter.providerId,
-      authorizeUrl,
-      state,
-    };
+  async signInWithPassword(input: {
+    provider: OAuthProviderId;
+    username: string;
+    password: string;
+  }): Promise<OAuthCallbackResult | null> {
+    const adapter = this.getEnabledAdapter(input.provider);
+    const signIn = adapter.signInWithPassword;
+    if (!adapter.meta.loginMethods?.includes("password") || !signIn)
+      throw new Error("enterprise.login_method_unavailable");
+    const username = input.username.trim();
+    if (!username || !input.password) throw new Error("enterprise.login_missing_credentials");
+    const pending = await this.startPendingSession(adapter.providerId);
+    const abort = new AbortController();
+    pending.abort = abort;
+    try {
+      return await this.runPendingSessionCompletion(pending, () =>
+        this.runWithAdapterError(adapter, () =>
+          signIn.call(adapter, { username, password: input.password, signal: abort.signal }),
+        ),
+      );
+    } finally {
+      if (this.pendingState === pending) this.clearPendingState();
+    }
   }
 
   async handleCallback(url: string): Promise<OAuthCallbackResult | null> {
@@ -1170,7 +1243,12 @@ export class OAuthService implements IOAuthService {
           adapter.exchangeToken(callback, context),
         );
         let profile = fallbackProfile;
-        if (adapter.fetchUserInfo) {
+        if (adapter.meta.loginMethods) {
+          if (!adapter.fetchUserInfo) throw new Error("enterprise.login_missing_user_info");
+          profile = await this.runWithAdapterError(adapter, () =>
+            adapter.fetchUserInfo!(tokenSet, context),
+          );
+        } else if (adapter.fetchUserInfo) {
           try {
             profile = await this.runWithAdapterError(adapter, () =>
               adapter.fetchUserInfo!(tokenSet, context),
@@ -1222,6 +1300,14 @@ export class OAuthService implements IOAuthService {
         now: this.now,
       }),
     );
+    if (adapter.meta.loginMethods) {
+      const jwtExpiry = resolveJwtExpiration(refreshed.accessToken, this.now());
+      const expiresAt =
+        refreshed.expiresAt ?? (jwtExpiry.kind === "unknown" ? 0 : jwtExpiry.expiresAt);
+      if (!refreshed.accessToken?.trim() || !Number.isFinite(expiresAt) || expiresAt <= this.now())
+        throw new Error("enterprise.login_invalid_response");
+      refreshed.expiresAt = expiresAt;
+    }
 
     await this.runSessionMutation(async () => {
       if (this.oauthSessionGeneration !== generation) return;
@@ -1353,6 +1439,7 @@ export class OAuthService implements IOAuthService {
     }
 
     clearTimeout(this.pendingState.timeout);
+    this.pendingState.abort?.abort();
     this.pendingState = null;
   }
 
@@ -1430,12 +1517,7 @@ export class OAuthService implements IOAuthService {
  */
 export function createOAuthService(
   credentialService: ICredentialService,
-  dependencies: Omit<OAuthServiceDependencies, "adapters"> = {},
+  dependencies: OAuthServiceDependencies = {},
 ): OAuthService {
-  return new OAuthService(credentialService, {
-    ...dependencies,
-    adapters: createOAuthProviderAdapters(createOAuthRuntimeConfig(dependencies.env), {
-      apiClient: dependencies.apiClient,
-    }),
-  });
+  return new OAuthService(credentialService, dependencies);
 }

@@ -1151,6 +1151,7 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
   ZCodeAgentProcessManagerOptions,
   "idleTimeoutMs"
 > {
+  requireEnterpriseSession?: () => Promise<void>;
   /** 仅供 MCP 状态探测进程使用，不能把空闲回收传给 chat。 */
   mcpStatusIdleTimeoutMs?: number;
   /** Desktop Host 注入：Agent 插件推荐事实在此单点转成插件业务埋点。 */
@@ -4747,6 +4748,7 @@ export function createZCodeAgentService(
     },
 
     async createSession(params: ZCodeAgentCreateSessionParams) {
+      if (options?.requireEnterpriseSession) await options.requireEnterpriseSession();
       if (options?.prepareSessionCreation) {
         const prepared = await options.prepareSessionCreation({
           ...params,
@@ -6269,6 +6271,7 @@ export function createZCodeAgentService(
     },
 
     async sendPrompt(params: ZCodeAgentSendPromptParams) {
+      if (options?.requireEnterpriseSession) await options.requireEnterpriseSession();
       const startedAt = Date.now();
       const client = await getClient(params);
       await ensureAccountProviderConfigSynced({
@@ -7099,6 +7102,7 @@ export function createZCodeAgentService(
     },
 
     async sendConversationCommandV4(params: ZCodeAgentConversationCommandParams) {
+      if (options?.requireEnterpriseSession) await options.requireEnterpriseSession();
       const ttft =
         !params.workspaceIdentity?.trim() &&
         !params.remoteSessionId &&

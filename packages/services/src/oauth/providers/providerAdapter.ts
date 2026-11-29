@@ -20,7 +20,7 @@ export interface OAuthProviderAdapter {
   readonly providerId: OAuthProviderId;
   readonly meta: OAuthProviderMeta;
   readonly redirectUri: string;
-  readonly apiClient: ApiClient;
+  readonly apiClient?: ApiClient;
 
   parseCallbackParams(url: string): OAuthCallbackParams;
   buildAuthorizeUrl(context: OAuthProviderContext): string;
@@ -29,6 +29,11 @@ export interface OAuthProviderAdapter {
   normalizePolledTokenSet?(tokenSet: OAuthTokenSet): Promise<OAuthTokenSet>;
   fetchUserInfo?(tokenSet: OAuthTokenSet, context: OAuthProviderContext): Promise<OAuthUserProfile>;
   refreshToken?(tokenSet: OAuthTokenSet, context: OAuthProviderContext): Promise<OAuthTokenSet>;
+  signInWithPassword?(input: {
+    username: string;
+    password: string;
+    signal: AbortSignal;
+  }): Promise<{ tokenSet: OAuthTokenSet; profile: OAuthUserProfile }>;
 
   /** provider 级 legacy 凭据读取（用于升级兼容） */
   loadLegacyTokenSet?(
@@ -37,3 +42,5 @@ export interface OAuthProviderAdapter {
 
   normalizeError(error: unknown): Error;
 }
+
+export type EnterpriseIdentityAdapter = Omit<OAuthProviderAdapter, "apiClient">;

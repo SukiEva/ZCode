@@ -1,6 +1,12 @@
 import { resolvePreinstalledToolsRelease } from "@zcode/shared/preinstalled-tools";
 import { resolvePreinstalledToolsBinDir } from "@zcode/shared/preinstalled-tools/node";
-import { ZCODE_PRODUCT_FLAVOR, resolveZCodeRuntimeEnv } from "@zcode/shared";
+import {
+  ZCODE_PRODUCT_FLAVOR,
+  desktopEnterpriseConfig,
+  isBuiltinOAuthProvider,
+  resolveZCodeRuntimeEnv,
+} from "@zcode/shared";
+import type { EnterpriseHostAdapter } from "@zcode/services/node";
 import { normalizeRemoteConnectionError, sanitizeRemoteConnectionLog } from "@zcode/shared";
 import { createCredentialCipherBridge } from "@zcode/shared/credential-security";
 import { join } from "node:path";
@@ -262,6 +268,7 @@ interface HostRemoteConnectionCapabilities {
 }
 
 let activeRemoteMediaRequests = 0;
+declare const enterpriseHost: EnterpriseHostAdapter | undefined;
 const hostRemoteMediaRequestLimiter = {
   tryAcquire: () => {
     if (activeRemoteMediaRequests >= 4) return false;
@@ -4085,11 +4092,27 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         // createLocalServices 交出的会话控制 facade：只交给扩展网关（docs/plugins/extension-host.md §17.2），
         // 不注册进 ServiceCollection，不在任何 RPC 频道上。
         let appControlForExtensions: AppControlServiceHandle | undefined;
+        const enterprise = typeof enterpriseHost === "undefined" ? undefined : enterpriseHost;
+        if (desktopEnterpriseConfig) {
+          const identity = enterprise?.identity;
+          if (
+            !identity ||
+            !identity.meta.enabled ||
+            identity.meta.id !== identity.providerId ||
+            isBuiltinOAuthProvider(identity.providerId) ||
+            !identity.meta.loginMethods?.length ||
+            (identity.meta.loginMethods.includes("password") && !identity.signInWithPassword) ||
+            (identity.meta.loginMethods.includes("sso") && !identity.fetchUserInfo)
+          ) {
+            throw new Error("Enterprise desktop adapter has an invalid identity provider");
+          }
+        }
         const services = await initializeHostApiNetworkTransportOwner({
           transport: hostApiNetworkTransport,
           log: (message, details) => logger.warn(message, details),
           establishOwner: () => {
             const initializedServices = createLocalServices({
+              enterprise,
               // 固定目录与发布目标无关；准备完成后，既有会话下一条命令即可找到入口。
               preinstalledToolsBinDir: resolvePreinstalledToolsBinDir({
                 dataRoot: getZCodeDataRootDir(),
