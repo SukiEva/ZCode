@@ -1,5 +1,11 @@
 # Desktop Auth/Config E2E Cases
 
+## ENT-SETTINGS-01 企业设置（pending）
+
+使用企业构建的合成登录适配器和 `download-token`、`team-name` 两个配置字段。通过正式设置入口保存字段，切换分区再返回，验证只恢复普通文本和 token 状态，清除后状态消失。覆盖步骤和隔离边界见[企业设置规格](../specs/enterprise-desktop-adaptation/settings.md)。用例 `auth-config/credentials/manual-review/pending/enterprise-settings.test.ts` 尚待企业构建运行证据，不产生模型请求。
+
+运行时设置 `ZCODE_DESKTOP_ENTERPRISE_ADAPTER=packages/desktop/test/e2e/fixtures/enterprise-settings/manifest.json` 和 `E2E_PROVIDER_REPLAY_FIXTURE_PATH`（指向既有 `fixtures/upstream/common.json`），从仓库根目录使用手工审核入口指定该用例。
+
 MR 凭据修复回归：`auth-config/credentials/manual-review/pending/system-credential-owner.test.ts` 增加 800,000
 字符经真实 Main/Host 往返，以及超出 UTF-8 明文边界后的正常读写断言。CLI 凭据回归
 覆盖非法回复终态、迁移文件锁释放、历史空白密钥和无系统库的受管文件密钥。

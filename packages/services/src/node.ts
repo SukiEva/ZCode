@@ -1260,6 +1260,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export interface EnterpriseHostAdapter {
   identity: EnterpriseIdentityAdapter;
+  bindSettings?(settings: { read(id: string): Promise<string | null> }): void;
   botChannel?: import("./bots/providers/types.js").EnterpriseBotChannel;
   modelProvider?: {
     resolveRequestAuth(input: {
@@ -1475,6 +1476,19 @@ export function createLocalServices(options: {
       }
     },
   });
+  const enterpriseSettingsPrefix = "enterprise-setting:";
+  function enterpriseSetting(id: string) {
+    const config = options.enterprise ? desktopEnterpriseConfig : undefined;
+    const field = config?.settings?.find((candidate) => candidate.id === id);
+    if (!config || !field) throw new Error("enterprise.setting_unavailable");
+    return { field, key: `${enterpriseSettingsPrefix}${config.id}:${field.id}` };
+  }
+  const readEnterpriseSetting = (id: string) => credentialService.load(enterpriseSetting(id).key);
+  options.enterprise?.bindSettings?.({ read: readEnterpriseSetting });
+  const isPrivateCredential = (key: string) =>
+    key === OAUTH_LINKED_BIGMODEL_KEY ||
+    key.startsWith(enterpriseSettingsPrefix) ||
+    Boolean(options.enterprise && (key.startsWith("oauth:") || key === "zcodejwttoken"));
   const accountProviderCredentialStore = createAccountProviderCredentialStore({
     credentialService,
   });
@@ -3093,28 +3107,41 @@ export function createLocalServices(options: {
       inspectStore: () => credentialService.inspectStore(),
       recoverStore: (fingerprint) => credentialService.recoverStore(fingerprint),
       load: (key) => {
-        if (
-          key === OAUTH_LINKED_BIGMODEL_KEY ||
-          (options.enterprise && (key.startsWith("oauth:") || key === "zcodejwttoken"))
-        )
-          throw new Error("Host private credential");
+        if (isPrivateCredential(key)) throw new Error("Host private credential");
         return credentialService.load(key);
       },
       save: (key, value) => {
-        if (
-          key === OAUTH_LINKED_BIGMODEL_KEY ||
-          (options.enterprise && (key.startsWith("oauth:") || key === "zcodejwttoken"))
-        )
-          throw new Error("Host private credential");
+        if (isPrivateCredential(key)) throw new Error("Host private credential");
         return credentialService.save(key, value);
       },
       delete: (key) => {
-        if (
-          key === OAUTH_LINKED_BIGMODEL_KEY ||
-          (options.enterprise && (key.startsWith("oauth:") || key === "zcodejwttoken"))
-        )
-          throw new Error("Host private credential");
+        if (isPrivateCredential(key)) throw new Error("Host private credential");
         return credentialService.delete(key);
+      },
+      async readEnterpriseSetting(id) {
+        const { field, key } = enterpriseSetting(id);
+        const value = await credentialService.load(key);
+        return {
+          configured: value !== null,
+          ...(field.type === "text" && value !== null ? { value } : {}),
+        };
+      },
+      async writeEnterpriseSetting(id, value) {
+        const { field, key } = enterpriseSetting(id);
+        if (value === null) {
+          await credentialService.delete(key);
+          return { configured: false };
+        }
+        if (
+          typeof value !== "string" ||
+          !value.trim() ||
+          value.length > 4_096 ||
+          /[\r\n]/u.test(value)
+        )
+          throw new Error("enterprise.setting_invalid");
+        const normalized = value.trim();
+        await credentialService.save(key, normalized);
+        return { configured: true, ...(field.type === "text" ? { value: normalized } : {}) };
       },
     })
     .register(IBroadcastService, broadcastService)

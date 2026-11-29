@@ -21,13 +21,19 @@ import {
 import type {
   AppSettings,
   DesktopCloseToTrayCapability,
+  DesktopEnterpriseSetting,
   IntegratedTerminalShellOption,
   IntegratedTerminalShellSelection,
   UsageEntitlementSnapshot,
   UserInfo,
   ZCodeInteractionBehavior,
 } from "@zcode/shared";
-import { BUILTIN_MODEL_PROVIDER_IDS, desktopEnterpriseConfig, isLocale } from "@zcode/shared";
+import {
+  BUILTIN_MODEL_PROVIDER_IDS,
+  desktopEnterpriseConfig,
+  isLocale,
+  resolveDesktopEnterpriseLink,
+} from "@zcode/shared";
 import {
   TID_SETTINGS_BACK_BUTTON,
   TID_SETTINGS_PAGE,
@@ -36,6 +42,7 @@ import {
   testId,
 } from "@zcode/shared/test-ids";
 import { Button } from "@/components/ui/button.js";
+import { Input } from "@/components/ui/input.js";
 import { toast } from "@/components/ui/toast.js";
 import { DesktopWindowFrame } from "@/DesktopWindowFrame.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -304,6 +311,127 @@ function SettingsSidebarButton({
         </span>
       </button>
     </ControlHintTooltip>
+  );
+}
+
+function EnterpriseSettingRow({ field }: { field: DesktopEnterpriseSetting }) {
+  const { intl, locale } = useZCodeIntl();
+  const { credentialService } = useBaseWorkspaceServices();
+  const [configured, setConfigured] = useState(false);
+  const [value, setValue] = useState("");
+  const [pending, setPending] = useState(true);
+  const [notice, setNotice] = useState<"saved" | "cleared" | "error" | null>(null);
+  const secret = field.type === "secret";
+  const label = resolveDesktopEnterpriseLink(field.label, locale) ?? field.id;
+  const description = resolveDesktopEnterpriseLink(field.description, locale);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const status = await credentialService.readEnterpriseSetting?.(field.id);
+        if (!status) throw new Error("enterprise.settings_unavailable");
+        if (!active) return;
+        setConfigured(status.configured);
+        setValue(status.value ?? "");
+      } catch {
+        if (active) setNotice("error");
+      } finally {
+        if (active) setPending(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [credentialService, field.id]);
+
+  async function save(next: string | null) {
+    if (pending || (next !== null && !next.trim())) return;
+    setPending(true);
+    setNotice(null);
+    try {
+      const status = await credentialService.writeEnterpriseSetting?.(field.id, next);
+      if (!status) throw new Error("enterprise.settings_unavailable");
+      setConfigured(status.configured);
+      setValue(status.value ?? "");
+      setNotice(next === null ? "cleared" : "saved");
+    } catch {
+      setNotice("error");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const inputId = `enterprise-setting-${field.id}`;
+  return (
+    <form
+      className="space-y-2 border-b border-border pb-4"
+      data-testid={inputId}
+      data-configured={configured}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(value);
+      }}
+    >
+      <label htmlFor={inputId} className="block text-ui-base font-medium">
+        {label}
+      </label>
+      {description && <p className="text-ui-sm text-foreground-subtle">{description}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id={inputId}
+          className="min-w-40 flex-1"
+          type={secret ? "password" : "text"}
+          autoComplete={secret ? "new-password" : "off"}
+          maxLength={4096}
+          value={value}
+          disabled={pending}
+          onChange={(event) => setValue(event.currentTarget.value)}
+        />
+        <Button type="submit" size="sm" disabled={pending || !value.trim()}>
+          {intl.formatMessage({ id: "settings.enterprise.save" })}
+        </Button>
+        {configured && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() => void save(null)}
+          >
+            {intl.formatMessage({ id: "settings.enterprise.clear" })}
+          </Button>
+        )}
+      </div>
+      <p role="status" className="text-ui-sm text-foreground-subtle">
+        {notice
+          ? intl.formatMessage({ id: `settings.enterprise.${notice}` })
+          : secret && !pending
+            ? intl.formatMessage({
+                id: configured
+                  ? "settings.enterprise.configured"
+                  : "settings.enterprise.unconfigured",
+              })
+            : null}
+      </p>
+    </form>
+  );
+}
+
+function EnterpriseSettingsSection() {
+  const { intl } = useZCodeIntl();
+  const fields = desktopEnterpriseConfig?.settings ?? [];
+  return (
+    <section className="space-y-4">
+      {fields.map((field) => (
+        <EnterpriseSettingRow key={field.id} field={field} />
+      ))}
+      {!fields.length && (
+        <p className="text-ui-base text-foreground-subtle">
+          {intl.formatMessage({ id: "settings.enterprise.empty" })}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -1830,6 +1958,7 @@ export function SettingsPage({
                           </div>
                         ) : null}
                         <div className="space-y-8">
+                          {activeSection === "enterprise" && <EnterpriseSettingsSection />}
                           {activeSection === "general" ? (
                             <GeneralSectionContent
                               localePreference={localePreference}

@@ -105,6 +105,7 @@ export type {
   DesktopEnterpriseConfig,
   DesktopEnterpriseLink,
   DesktopEnterpriseMarketplace,
+  DesktopEnterpriseSetting,
 } from "./env.js";
 export * from "./errors.js";
 export {

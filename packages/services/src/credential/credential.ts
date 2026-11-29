@@ -18,6 +18,14 @@ export interface ICredentialService {
   load(key: string): Promise<string | null>;
   save(key: string, value: string): Promise<void>;
   delete(key: string): Promise<void>;
+  /** 本机企业设置投影，秘密字段只返回 configured。 */
+  readEnterpriseSetting?(id: string): Promise<EnterpriseSettingStatus>;
+  writeEnterpriseSetting?(id: string, value: string | null): Promise<EnterpriseSettingStatus>;
+}
+
+export interface EnterpriseSettingStatus {
+  configured: boolean;
+  value?: string;
 }
 
 export const ICredentialService = createServiceDescriptor<ICredentialService>(
@@ -45,5 +53,11 @@ export function scopeCredentialServiceForRpc(
     delete: service.delete.bind(service),
     inspectStore: rejectRecovery,
     recoverStore: rejectRecovery,
+    readEnterpriseSetting: rejectEnterpriseSetting,
+    writeEnterpriseSetting: rejectEnterpriseSetting,
   };
+}
+
+async function rejectEnterpriseSetting(): Promise<never> {
+  throw new Error("enterprise.settings_unavailable");
 }

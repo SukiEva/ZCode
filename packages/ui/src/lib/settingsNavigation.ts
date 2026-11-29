@@ -3,6 +3,7 @@ import { logger } from "@/logger.js";
 
 export type SettingsSectionId =
   | "general"
+  | "enterprise"
   | "agentBehavior"
   | "appearance"
   | "migration"
@@ -74,6 +75,7 @@ export interface SettingsModelProviderTarget {
 function isSettingsSectionId(value: string): value is SettingsSectionId {
   return (
     value === "general" ||
+    value === "enterprise" ||
     value === "agentBehavior" ||
     value === "appearance" ||
     value === "migration" ||

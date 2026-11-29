@@ -72,6 +72,46 @@ function readFeedback(value) {
   throw new Error(`Enterprise desktop adapter has invalid ${field}.mode`);
 }
 
+function readSettingText(value, field) {
+  if (typeof value === "string") return readString(value, field);
+  const text = readObject(value, field);
+  return {
+    default: readString(text.default, `${field}.default`),
+    ...(text.locales === undefined
+      ? {}
+      : {
+          locales: Object.fromEntries(
+            Object.entries(readObject(text.locales, `${field}.locales`)).map(([locale, label]) => [
+              locale,
+              readString(label, `${field}.locales.${locale}`),
+            ]),
+          ),
+        }),
+  };
+}
+
+function readSettings(value) {
+  if (!Array.isArray(value)) throw new Error("Enterprise settings must be an array");
+  const ids = new Set();
+  return value.map((entry) => {
+    const field = "publicConfig.settings";
+    const item = readObject(entry, field);
+    const id = readString(item.id, `${field}.id`, /^[a-z][a-z0-9-]{0,63}$/);
+    if (ids.has(id)) throw new Error(`Duplicate enterprise setting id: ${id}`);
+    ids.add(id);
+    if (item.type !== "text" && item.type !== "secret")
+      throw new Error(`Invalid enterprise setting type: ${id}`);
+    return {
+      id,
+      type: item.type,
+      label: readSettingText(item.label, `${field}.label`),
+      ...(item.description === undefined
+        ? {}
+        : { description: readSettingText(item.description, `${field}.description`) }),
+    };
+  });
+}
+
 function readMarketplaces(value) {
   if (!Array.isArray(value))
     throw new Error("Enterprise desktop adapter marketplaces must be an array");
@@ -159,6 +199,9 @@ export async function loadDesktopEnterpriseAdapter(
       ...(publicConfig.feedback === undefined
         ? {}
         : { feedback: readFeedback(publicConfig.feedback) }),
+      ...(publicConfig.settings === undefined
+        ? {}
+        : { settings: readSettings(publicConfig.settings) }),
       ...(publicConfig.updates === undefined ? {} : { updates: publicConfig.updates }),
       ...(publicConfig.preinstalledToolsBaseUrl === undefined
         ? {}

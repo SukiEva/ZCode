@@ -27,9 +27,17 @@ export interface DesktopEnterpriseConfig {
   readonly botChannel?: { readonly id: string; readonly name: string };
   readonly preinstalledToolsBaseUrl?: string;
   readonly remoteRuntimeReleaseRoot?: string;
+  readonly settings?: readonly DesktopEnterpriseSetting[];
   readonly feedback?:
     | { readonly mode: "embedded" | "disabled" }
     | { readonly mode: "link"; readonly url: DesktopEnterpriseLink };
+}
+
+export interface DesktopEnterpriseSetting {
+  readonly id: string;
+  readonly label: DesktopEnterpriseLink;
+  readonly description?: DesktopEnterpriseLink;
+  readonly type: "text" | "secret";
 }
 
 export interface DesktopEnterpriseMarketplace {

@@ -1,0 +1,14 @@
+{
+  "id": "enterprise-settings-fixture",
+  "version": "1.0.0",
+  "productName": "Enterprise Settings Fixture",
+  "appId": "test.zcode.enterprise-settings",
+  "protocol": "zcode-enterprise-settings-fixture",
+  "entries": { "host": "host.mjs" },
+  "publicConfig": {
+    "settings": [
+      { "id": "download-token", "type": "secret", "label": "Download token" },
+      { "id": "team-name", "type": "text", "label": "Team name" }
+    ]
+  }
+}

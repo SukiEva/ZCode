@@ -98,3 +98,20 @@ test("validates configured capabilities and projects no unrecognized public keys
   assert.equal(publicConfig.feedback.mode, "link");
   assert.equal(publicConfig.marketplaces[0].source, "git");
 });
+
+test("publishes setting declarations without values and rejects duplicate ids", async (t) => {
+  const fixture = await createFixture(t);
+  const field = {
+    id: "download-token",
+    type: "secret",
+    label: { default: "Download token", locales: { "zh-CN": "下载 Token" } },
+    value: "must-not-be-compiled",
+  };
+  fixture.manifest.publicConfig.settings = [field];
+  await fixture.save();
+  const { publicConfig } = await fixture.load();
+  assert.deepEqual(publicConfig.settings, [{ id: field.id, type: field.type, label: field.label }]);
+  fixture.manifest.publicConfig.settings.push(field);
+  await fixture.save();
+  await assert.rejects(fixture.load(), /Duplicate enterprise setting id/);
+});
