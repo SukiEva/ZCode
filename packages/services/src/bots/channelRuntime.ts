@@ -94,9 +94,7 @@ export function isBotRuntimeLockConflictError(error: unknown): boolean {
 function isBotRuntimeLockCleanupRetryable(error: unknown): boolean {
   return (
     isNodeError(error) &&
-    (error.code === "EPERM" ||
-      error.code === "EBUSY" ||
-      error.code === "ENOTEMPTY")
+    (error.code === "EPERM" || error.code === "EBUSY" || error.code === "ENOTEMPTY")
   );
 }
 
@@ -198,10 +196,7 @@ async function acquireBotRuntimeLock(
         }
         const currentOwner = await readBotRuntimeLockOwner(lockPath);
         if (currentOwner) {
-          const leaseAt = await readBotRuntimeLockLeaseAt(
-            lockPath,
-            currentOwner.nonce,
-          );
+          const leaseAt = await readBotRuntimeLockLeaseAt(lockPath, currentOwner.nonce);
           const leaseAge = Date.now() - leaseAt;
           if (
             isProcessAlive(currentOwner.pid) &&
@@ -252,6 +247,10 @@ export async function acquireTelegramPollingLock(
   botId: string,
 ): Promise<BotRuntimeLock | null> {
   return acquireBotRuntimeLock("telegram-polling", token, botId);
+}
+
+export function acquireEnterpriseBotConnectionLock(key: string, botId: string) {
+  return acquireBotRuntimeLock("enterprise", key, botId);
 }
 
 export async function acquireWeixinPollingLock(

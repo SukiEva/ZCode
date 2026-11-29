@@ -128,3 +128,19 @@ export interface BotProviderAdapter {
   ): Promise<BotProviderDownloadedAttachment | null>;
   parseCallback(payload: unknown): BotInboundMessage[];
 }
+
+export interface EnterpriseBotChannel extends BotProviderAdapter {
+  test(bot: BotConfig, credential?: string): ReturnType<BotProviderAdapter["test"]>;
+  send(
+    bot: BotConfig,
+    message: BotOutboundMessage,
+    credential?: string,
+  ): ReturnType<BotProviderAdapter["send"]>;
+  connect(input: {
+    bot: BotConfig;
+    credential?: string;
+    signal: AbortSignal;
+    onConnected(): void;
+    onMessage(message: import("@zcode/shared").BotInboundMessage): Promise<void>;
+  }): Promise<void>;
+}

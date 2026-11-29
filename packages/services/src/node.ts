@@ -1260,6 +1260,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export interface EnterpriseHostAdapter {
   identity: EnterpriseIdentityAdapter;
+  botChannel?: import("./bots/providers/types.js").EnterpriseBotChannel;
   modelProvider?: {
     resolveRequestAuth(input: {
       providerId: string;
@@ -3123,6 +3124,16 @@ export function createLocalServices(options: {
     .register(
       IBotsService,
       createBotsService({
+        ...(options.enterprise
+          ? {
+              enterprise: {
+                channel: options.enterprise.botChannel,
+                channelId: desktopEnterpriseConfig?.botChannel?.id,
+                isSignedIn: async () => Boolean(await oauthService.readEnterpriseSession()),
+                onDidChangeSession: oauthService.onDidChangeSession,
+              },
+            }
+          : {}),
         repo: botsRepo,
         projectService,
         remoteProjectService,

@@ -137,11 +137,17 @@ import { parseBotCommand } from "./commandParser.js";
 import { BotsRepo } from "./repo.js";
 import type {
   BotProviderAdapter,
+  EnterpriseBotChannel,
   BotStreamingReplyCardBlock,
   BotStreamingReplyCardHandle,
   BotTransientInteractionCardHandle,
   BotTypingTarget,
 } from "./providers/types.js";
+import {
+  acquireEnterpriseBotConnectionLock,
+  getBotPollingRetryDelayMs,
+  waitFor,
+} from "./channelRuntime.js";
 import { createTelegramBotProvider } from "./providers/telegramProvider.js";
 import { createWebhookBotProvider } from "./providers/webhookProvider.js";
 import { createWeixinBotProvider } from "./providers/weixinProvider.js";
@@ -316,6 +322,12 @@ function validateBotConfig(config: BotsConfigFile, candidate: BotConfig): void {
 }
 
 interface BotsServiceDeps {
+  enterprise?: {
+    channel?: EnterpriseBotChannel;
+    channelId?: string;
+    isSignedIn: () => Promise<boolean>;
+    onDidChangeSession: import("@zcode/rpc").Event<import("@zcode/shared").OAuthSessionState>;
+  };
   credentialService: ICredentialService;
   zcodeTaskService: IZCodeTaskService;
   projectService: Pick<IProjectService, "readProjects" | "readTree" | "prepareSession">;
@@ -751,6 +763,7 @@ export function createBotsService(
   deps: BotsServiceDeps,
 ): IBotsService & { disposeAll(): void; disposeAllAndWait(): Promise<void> } {
   const runStartupBackgroundTasks = deps.runStartupBackgroundTasks !== false;
+  const runOfficialChannels = runStartupBackgroundTasks && !deps.enterprise;
   const repo = deps.repo ?? new BotsRepo();
   const bindCodes = new Map<string, BindCodeRecord>();
   const automationDeliveryWarningAtByKey = new Map<string, number>();
@@ -828,31 +841,176 @@ export function createBotsService(
   let botStorageMigrationPromise: Promise<void> | null = null;
   let cachedLocale: Locale | undefined;
   const providers: Record<BotProvider, BotProviderAdapter | null> = {
-    telegram: createTelegramBotProvider({
-      loadCredential: (key) => deps.credentialService.load(key),
-    }),
-    webhook: createWebhookBotProvider({
-      loadCredential: (key) => deps.credentialService.load(key),
-    }),
-    feishu: createFeishuBotProvider({
-      onDeliveryResult,
-      loadCredential: (key) => deps.credentialService.load(key),
-    }),
-    lark: createFeishuBotProvider({
-      onDeliveryResult,
-      loadCredential: (key) => deps.credentialService.load(key),
-    }),
-    weixin: createWeixinBotProvider({
-      loadCredential: (key) => deps.credentialService.load(key),
-    }),
+    telegram: deps.enterprise
+      ? null
+      : createTelegramBotProvider({
+          loadCredential: (key) => deps.credentialService.load(key),
+        }),
+    webhook: deps.enterprise
+      ? null
+      : createWebhookBotProvider({
+          loadCredential: (key) => deps.credentialService.load(key),
+        }),
+    feishu: deps.enterprise
+      ? null
+      : createFeishuBotProvider({
+          onDeliveryResult,
+          loadCredential: (key) => deps.credentialService.load(key),
+        }),
+    lark: deps.enterprise
+      ? null
+      : createFeishuBotProvider({
+          onDeliveryResult,
+          loadCredential: (key) => deps.credentialService.load(key),
+        }),
+    weixin: deps.enterprise
+      ? null
+      : createWeixinBotProvider({
+          loadCredential: (key) => deps.credentialService.load(key),
+        }),
     discord: null,
     wecom: null,
+    enterprise: deps.enterprise?.channel ?? null,
   };
+  async function loadEnterpriseBotCredential(bot: BotConfig): Promise<string | undefined> {
+    if (!(await deps.enterprise?.isSignedIn())) throw new Error("enterprise.login_required");
+    return bot.credentialRef
+      ? ((await deps.credentialService.load(bot.credentialRef)) ?? undefined)
+      : undefined;
+  }
+
+  async function sendViaProvider(
+    adapter: BotProviderAdapter,
+    bot: BotConfig,
+    message: BotOutboundMessage,
+  ) {
+    const enterpriseChannel = bot.provider === "enterprise" ? deps.enterprise?.channel : undefined;
+    return enterpriseChannel
+      ? enterpriseChannel.send(bot, message, await loadEnterpriseBotCredential(bot))
+      : adapter.send(bot, message);
+  }
+
   let service: IBotsService & {
     disposeAll(): void;
     disposeAllAndWait(): Promise<void>;
   };
   let shutdownPromise: Promise<void> | null = null;
+  let enterpriseRefreshVersion = 0;
+  const enterpriseConnections = new Map<
+    string,
+    {
+      signature: string;
+      abort: AbortController;
+      terminated: Promise<void>;
+    }
+  >();
+
+  function scheduleEnterpriseRefresh() {
+    const channel = deps.enterprise?.channel;
+    const enterprise = deps.enterprise;
+    if (!channel || !enterprise?.channelId || shutdownPromise) return;
+    const channelId = enterprise.channelId;
+    const version = ++enterpriseRefreshVersion;
+    void (async () => {
+      const signedIn = await enterprise.isSignedIn();
+      const config = signedIn ? await repo.readConfig() : undefined;
+      if (shutdownPromise || version !== enterpriseRefreshVersion) return;
+      const desired = new Map(
+        (config?.bots ?? [])
+          .filter((bot) => bot.enabled && bot.provider === "enterprise")
+          .map((bot) => [bot.id, bot]),
+      );
+      for (const [id, worker] of enterpriseConnections) {
+        const bot = desired.get(id);
+        if (bot && !worker.abort.signal.aborted && worker.signature === JSON.stringify(bot)) {
+          desired.delete(id);
+        } else {
+          worker.abort.abort();
+          await worker.terminated;
+          if (shutdownPromise || version !== enterpriseRefreshVersion) return;
+          if (enterpriseConnections.get(id) === worker) enterpriseConnections.delete(id);
+          setRuntimeStatus({ botId: id, provider: "enterprise", status: "disabled" });
+        }
+      }
+      for (const bot of desired.values()) {
+        const abort = new AbortController();
+        const signal = abort.signal;
+        const terminated = (async () => {
+          let failures = 0;
+          while (!signal.aborted && (await enterprise.isSignedIn())) {
+            const lock = await acquireEnterpriseBotConnectionLock(
+              JSON.stringify([channelId, bot.credentialRef ?? bot.id]),
+              bot.id,
+            );
+            try {
+              if (lock) {
+                signal.throwIfAborted();
+                const credential = bot.credentialRef
+                  ? await deps.credentialService.load(bot.credentialRef)
+                  : null;
+                signal.throwIfAborted();
+                await channel.connect({
+                  bot,
+                  credential: credential ?? undefined,
+                  signal,
+                  onConnected() {
+                    if (signal.aborted) return;
+                    failures = 0;
+                    setRuntimeStatus({
+                      botId: bot.id,
+                      provider: "enterprise",
+                      status: "connected",
+                    });
+                  },
+                  async onMessage(message) {
+                    if (
+                      signal.aborted ||
+                      !message.actor.providerMessageId ||
+                      !(await enterprise.isSignedIn())
+                    )
+                      return;
+                    if (signal.aborted) return;
+                    const replies = await service.handleInboundMessage({
+                      ...message,
+                      botId: bot.id,
+                      actor: { ...message.actor, provider: "enterprise", botId: bot.id },
+                    });
+                    for (const reply of replies) {
+                      if (signal.aborted) return;
+                      await sendOutbound(bot, reply);
+                    }
+                  },
+                });
+              }
+            } catch {
+              if (!signal.aborted)
+                setRuntimeStatus({
+                  botId: bot.id,
+                  provider: "enterprise",
+                  status: "error",
+                  message: "Enterprise Bot connection failed",
+                });
+            } finally {
+              await lock?.release();
+            }
+            if (!signal.aborted) await waitFor(getBotPollingRetryDelayMs(++failures), signal);
+          }
+        })().catch(() => {
+          if (!signal.aborted)
+            setRuntimeStatus({
+              botId: bot.id,
+              provider: "enterprise",
+              status: "error",
+              message: "Enterprise Bot worker failed",
+            });
+        });
+        enterpriseConnections.set(bot.id, { signature: JSON.stringify(bot), abort, terminated });
+      }
+    })().catch(() => botsLogger.warn(undefined, "Enterprise Bot configuration unavailable"));
+  }
+  const enterpriseSessionSubscription = deps.enterprise?.onDidChangeSession(() =>
+    scheduleEnterpriseRefresh(),
+  );
 
   function onDeliveryResult(bot: BotConfig, deliveryError: string | undefined): void {
     // 收消息正常不代表回复已投递，不能把投递错误混成连接错误。
@@ -881,7 +1039,7 @@ export function createBotsService(
     setRuntimeStatus,
   };
   const telegramRuntime = createTelegramChannelRuntime({
-    runBackgroundTasks: runStartupBackgroundTasks,
+    runBackgroundTasks: runOfficialChannels,
     credentialService: deps.credentialService,
     telegramProvider: providers.telegram,
     logger: botsLogger,
@@ -893,7 +1051,7 @@ export function createBotsService(
     processProviderCallback,
   });
   const weixinRuntime = createWeixinChannelRuntime({
-    runBackgroundTasks: runStartupBackgroundTasks,
+    runBackgroundTasks: runOfficialChannels,
     credentialService: deps.credentialService,
     logger: botsLogger,
     statusSink,
@@ -904,7 +1062,7 @@ export function createBotsService(
     processProviderCallback,
   });
   const feishuRuntime = createFeishuChannelRuntime({
-    runBackgroundTasks: runStartupBackgroundTasks,
+    runBackgroundTasks: runOfficialChannels,
     credentialService: deps.credentialService,
     logger: botsLogger,
     statusSink,
@@ -2956,7 +3114,7 @@ export function createBotsService(
           throw Object.assign(new Error("Channel reply application changed"), {
             deliveryRejected: true,
           });
-        return adapter.send(currentBot, {
+        return sendViaProvider(adapter, currentBot, {
           botId: bot.id,
           provider: bot.provider,
           providerUserId: chatId,
@@ -3052,7 +3210,7 @@ export function createBotsService(
     }
     let handle: Awaited<ReturnType<BotProviderAdapter["send"]>>;
     try {
-      handle = await adapter.send(bot, message);
+      handle = await sendViaProvider(adapter, bot, message);
       onDeliveryResult(bot, undefined);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -8215,16 +8373,20 @@ export function createBotsService(
     getConfig: () => repo.readConfig(),
     listWorkspaceRefs,
     getUserConfigOptions: listUserConfigOptions,
-    beginFeishuRegistration(params) {
+    async beginFeishuRegistration(params) {
+      if (deps.enterprise) throw new Error("enterprise.bot_channel_unavailable");
       return beginFeishuAppRegistration(params?.domain);
     },
-    pollFeishuRegistration(params) {
+    async pollFeishuRegistration(params) {
+      if (deps.enterprise) throw new Error("enterprise.bot_channel_unavailable");
       return pollFeishuAppRegistration(params);
     },
-    beginWeixinRegistration() {
+    async beginWeixinRegistration() {
+      if (deps.enterprise) throw new Error("enterprise.bot_channel_unavailable");
       return beginWeixinQrRegistration();
     },
-    pollWeixinRegistration(params) {
+    async pollWeixinRegistration(params) {
+      if (deps.enterprise) throw new Error("enterprise.bot_channel_unavailable");
       return pollWeixinQrRegistration(params);
     },
     async saveConfig(config) {
@@ -8232,6 +8394,7 @@ export function createBotsService(
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
+      scheduleEnterpriseRefresh();
       return savedConfig;
     },
     async listBots() {
@@ -8294,6 +8457,7 @@ export function createBotsService(
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
+      scheduleEnterpriseRefresh();
       return bot;
     },
     async removeBotSecret(botId: string) {
@@ -8355,6 +8519,7 @@ export function createBotsService(
       });
       telegramRuntime.scheduleRefresh();
       weixinRuntime.scheduleRefresh();
+      scheduleEnterpriseRefresh();
       await repo.updateContext(botId, () => undefined);
       if (bot?.credentialRef) {
         await deps.credentialService.delete(bot.credentialRef);
@@ -8377,7 +8542,12 @@ export function createBotsService(
           provider: bot.provider,
         };
       }
-      return { ...(await adapter.test(bot)), provider: bot.provider };
+      const enterpriseChannel =
+        bot.provider === "enterprise" ? deps.enterprise?.channel : undefined;
+      const result = enterpriseChannel
+        ? await enterpriseChannel.test(bot, await loadEnterpriseBotCredential(bot))
+        : await adapter.test(bot);
+      return { ...result, provider: bot.provider };
     },
     async createBindCode(params: BotCreateBindCodeParams): Promise<BotBindCodeResult> {
       const config = await repo.readConfig();
@@ -8709,6 +8879,7 @@ export function createBotsService(
     watchAutomationRun,
     async handleInboundMessage(message: BotInboundMessage) {
       if (shutdownPromise) return [];
+      if (deps.enterprise && !(await deps.enterprise.isSignedIn())) return [];
       if (message.senderType === "app") {
         // 机器人只能使用真人已启用的群/话题；原生 @ 可触发普通群输入，不能获取控制权限。
         if (
@@ -9853,6 +10024,9 @@ export function createBotsService(
         return shutdownPromise;
       }
       memoryDiagnostics.dispose();
+      enterpriseRefreshVersion++;
+      enterpriseSessionSubscription?.dispose();
+      for (const worker of enterpriseConnections.values()) worker.abort.abort();
       // 材料下载可能晚于 Host 关闭返回；先同步失效，再回收上传侧的取消代次。
       topicPreparation.clear();
       const pendingTopicKeys = [...topicContinuations.keys()];
@@ -9914,11 +10088,13 @@ export function createBotsService(
         telegramRuntime.dispose(),
         weixinRuntime.dispose(),
         feishuRuntime.dispose(),
+        ...[...enterpriseConnections.values()].map((worker) => worker.terminated),
       ]).then(() => undefined);
       return shutdownPromise;
     },
   };
   if (runStartupBackgroundTasks) {
+    scheduleEnterpriseRefresh();
     // 远端连接没有 Bot 专属事件源；只检查已存在的连接，不建立额外连接或重放历史。
     privateRecoveryTimer = setInterval(() => {
       if (shutdownPromise || privateRecoveryPending) return;

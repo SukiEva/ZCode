@@ -32,6 +32,7 @@ export const botProviders = [
   "weixin",
   "discord",
   "wecom",
+  "enterprise",
 ] as const;
 
 export type BotProvider = (typeof botProviders)[number];

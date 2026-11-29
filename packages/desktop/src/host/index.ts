@@ -7,6 +7,7 @@ import {
   resolveZCodeRuntimeEnv,
 } from "@zcode/shared";
 import type { EnterpriseHostAdapter } from "@zcode/services/node";
+import { enterpriseHost } from "@zcode/shared/enterprise-host";
 import { normalizeRemoteConnectionError, sanitizeRemoteConnectionLog } from "@zcode/shared";
 import { createCredentialCipherBridge } from "@zcode/shared/credential-security";
 import { join } from "node:path";
@@ -268,7 +269,6 @@ interface HostRemoteConnectionCapabilities {
 }
 
 let activeRemoteMediaRequests = 0;
-declare const enterpriseHost: EnterpriseHostAdapter | undefined;
 const hostRemoteMediaRequestLimiter = {
   tryAcquire: () => {
     if (activeRemoteMediaRequests >= 4) return false;
@@ -4092,7 +4092,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         // createLocalServices 交出的会话控制 facade：只交给扩展网关（docs/plugins/extension-host.md §17.2），
         // 不注册进 ServiceCollection，不在任何 RPC 频道上。
         let appControlForExtensions: AppControlServiceHandle | undefined;
-        const enterprise = typeof enterpriseHost === "undefined" ? undefined : enterpriseHost;
+        const enterprise = enterpriseHost as EnterpriseHostAdapter | undefined;
         if (desktopEnterpriseConfig) {
           const identity = enterprise?.identity;
           if (
@@ -4113,6 +4113,8 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
             !enterprise?.modelProvider
           )
             throw new Error("Enterprise desktop adapter has no model authentication provider");
+          if (desktopEnterpriseConfig.botChannel && !enterprise?.botChannel)
+            throw new Error("Enterprise desktop adapter has no Bot channel");
         }
         const services = await initializeHostApiNetworkTransportOwner({
           transport: hostApiNetworkTransport,
