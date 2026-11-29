@@ -1258,9 +1258,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * @param options.parentPort - Electron host process 的 parentPort，
  *        用于 BroadcastService 跨窗口中转。传 null 则广播为空操作。
  */
+export interface EnterpriseRemoteRuntimeRequest {
+  kind: "manifest" | "archive";
+  target: string;
+  url: string;
+  version: string;
+  token?: string;
+  signal: AbortSignal;
+}
+
+export interface EnterpriseRemoteRuntimeRequestAuth {
+  url?: string;
+  headers?: Record<string, string>;
+}
+
 export interface EnterpriseHostAdapter {
   identity: EnterpriseIdentityAdapter;
   bindSettings?(settings: { read(id: string): Promise<string | null> }): void;
+  remoteRuntime?: {
+    resolveRequestAuth(
+      input: EnterpriseRemoteRuntimeRequest,
+    ): Promise<EnterpriseRemoteRuntimeRequestAuth | undefined>;
+  };
   botChannel?: import("./bots/providers/types.js").EnterpriseBotChannel;
   modelProvider?: {
     resolveRequestAuth(input: {
@@ -1277,6 +1296,7 @@ export interface EnterpriseHostAdapter {
 
 export function createLocalServices(options: {
   enterprise?: EnterpriseHostAdapter;
+  onEnterpriseSettingsReady?: (read: (id: string) => Promise<string | null>) => void;
   /** Desktop 注入 Main 的私有加解密桥；系统主密钥不进入 Host/CLI。 */
   credentialCipherProvider?: CredentialCipher;
   /** 已鉴权 Desktop stdio 连接提供的私有回查频道；不作为公共 service 暴露。 */
@@ -1485,6 +1505,7 @@ export function createLocalServices(options: {
   }
   const readEnterpriseSetting = (id: string) => credentialService.load(enterpriseSetting(id).key);
   options.enterprise?.bindSettings?.({ read: readEnterpriseSetting });
+  if (options.enterprise) options.onEnterpriseSettingsReady?.(readEnterpriseSetting);
   const isPrivateCredential = (key: string) =>
     key === OAUTH_LINKED_BIGMODEL_KEY ||
     key.startsWith(enterpriseSettingsPrefix) ||

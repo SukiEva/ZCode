@@ -29,6 +29,10 @@ import type {
   TransportContext,
 } from "@zcode/server/source-server";
 import type { WindowRemoteAssetDirs } from "./windowRemoteConnectionRegistry.js";
+import type {
+  EnterpriseRemoteRuntimeRequest,
+  EnterpriseRemoteRuntimeRequestAuth,
+} from "@zcode/services/node";
 
 /** release 解析的调用方上下文：本机请求响应取消，本机下载按 `download` 阶段写进度（R3 §6.3）。 */
 export interface SourceServerReleaseResolveOptions extends Pick<
@@ -36,6 +40,107 @@ export interface SourceServerReleaseResolveOptions extends Pick<
   "signal" | "onLog"
 > {
   metadataOnly?: boolean;
+  enterpriseRuntime?: {
+    releaseRoot: string;
+    origins: readonly string[];
+    header?: string;
+    readToken(): Promise<string | null>;
+    resolveRequestAuth?(
+      input: EnterpriseRemoteRuntimeRequest,
+    ): Promise<EnterpriseRemoteRuntimeRequestAuth | undefined>;
+  };
+}
+
+type EnterpriseRuntime = NonNullable<SourceServerReleaseResolveOptions["enterpriseRuntime"]>;
+
+class EnterpriseRuntimeDownloadError extends Error {}
+
+function verifyEnterpriseRuntimeUrl(input: string, policy: EnterpriseRuntime, base?: string): URL {
+  const url = URL.parse(input, base);
+  if (
+    !url ||
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    (url.origin !== new URL(policy.releaseRoot).origin && !policy.origins.includes(url.origin))
+  )
+    throw new EnterpriseRuntimeDownloadError("企业运行时下载地址不受信任");
+  return url;
+}
+
+function createEnterpriseRuntimeFetch(
+  network: RemoteAssetNetworkPort | undefined,
+  policy: EnterpriseRuntime,
+  target: string,
+  kind: EnterpriseRemoteRuntimeRequest["kind"],
+): RemoteAssetNetworkPort {
+  const fetchImpl = resolveRemoteAssetFetch(network);
+  return {
+    async fetch(input, init) {
+      const signal = init?.signal ?? new AbortController().signal;
+      let url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      for (let hop = 0; hop <= 5; hop += 1) {
+        signal.throwIfAborted();
+        const targetUrl = verifyEnterpriseRuntimeUrl(url, policy);
+        const isReleaseOrigin = targetUrl.origin === new URL(policy.releaseRoot).origin;
+        let token: string | undefined;
+        try {
+          token = isReleaseOrigin ? ((await policy.readToken()) ?? undefined) : undefined;
+        } catch {
+          throw new EnterpriseRuntimeDownloadError("无法读取企业设置中的下载凭据");
+        }
+        if (isReleaseOrigin && !token)
+          throw new EnterpriseRuntimeDownloadError("请在企业设置中配置运行时下载凭据");
+        let auth: EnterpriseRemoteRuntimeRequestAuth | undefined;
+        try {
+          auth = await policy.resolveRequestAuth?.({
+            kind,
+            target,
+            url: targetUrl.href,
+            version: ZCODE_VERSION,
+            token,
+            signal,
+          });
+        } catch {
+          signal.throwIfAborted();
+          throw new EnterpriseRuntimeDownloadError("无法获取企业运行时下载鉴权");
+        }
+        signal.throwIfAborted();
+        const requestUrl = auth?.url ? verifyEnterpriseRuntimeUrl(auth.url, policy) : targetUrl;
+        const headers =
+          auth?.headers ??
+          (token
+            ? { [policy.header ?? "authorization"]: policy.header ? token : `Bearer ${token}` }
+            : undefined);
+        let response: Response;
+        try {
+          response = await fetchImpl(requestUrl, {
+            signal,
+            redirect: "manual",
+            ...(auth?.url ? {} : { headers }),
+          });
+        } catch {
+          signal.throwIfAborted();
+          // Fetch 错误可能带签名 URL。保留取消原因，下载错误只返回固定文本。
+          throw new Error("企业运行时制品源请求失败");
+        }
+        if (response.status === 401 || response.status === 403) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new EnterpriseRuntimeDownloadError(
+            "企业运行时下载鉴权失败，请检查企业设置中的下载凭据",
+          );
+        }
+        if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+        await response.body?.cancel().catch(() => undefined);
+        const location = response.headers.get("location");
+        if (!location || hop === 5)
+          throw new EnterpriseRuntimeDownloadError("企业运行时下载重定向无效");
+        url = verifyEnterpriseRuntimeUrl(location, policy, requestUrl.href).href;
+      }
+      throw new EnterpriseRuntimeDownloadError("企业运行时下载重定向无效");
+    },
+  };
 }
 
 interface ResolvedDescriptor {
@@ -62,12 +167,24 @@ async function verifyArchive(path: string, archive: SourceServerReleaseArchive):
   return (await sha256File(path)) === archive.sha256;
 }
 
-function readDescriptor(text: string): SourceServerReleaseDescriptor {
+function readDescriptor(
+  text: string,
+  enterprise?: EnterpriseRuntime,
+): SourceServerReleaseDescriptor {
   const descriptor = sourceServerReleaseDescriptorSchema.parse(JSON.parse(text));
   if (descriptor.version !== ZCODE_VERSION) {
     throw new Error(
       `Source Server descriptor version mismatch: expected ${ZCODE_VERSION}, received ${descriptor.version}`,
     );
+  }
+  if (enterprise) {
+    for (const archive of descriptor.archives) {
+      for (const rawUrl of archive.urls) {
+        const url = verifyEnterpriseRuntimeUrl(rawUrl, enterprise, enterprise.releaseRoot);
+        if (url.search || rawUrl.includes("?") || rawUrl.includes("#"))
+          throw new EnterpriseRuntimeDownloadError("企业运行时发布清单必须使用无凭据的制品地址");
+      }
+    }
   }
   return descriptor;
 }
@@ -120,6 +237,7 @@ async function resolveRemoteDescriptor(
   cacheRoot: string | null,
   remoteAssetNetwork?: RemoteAssetNetworkPort,
   signal?: AbortSignal,
+  enterprise?: EnterpriseRuntime,
 ): Promise<ResolvedDescriptor> {
   const releaseBases = buildReleaseBaseCandidates(
     remoteAssets.remoteCdnBaseUrls ??
@@ -139,18 +257,19 @@ async function resolveRemoteDescriptor(
       const response = await fetchImpl(url, { signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const text = await response.text();
-      const descriptor = readDescriptor(text);
+      const descriptor = readDescriptor(text, enterprise);
       if (cachedDescriptorPath) await writeTextAtomic(cachedDescriptorPath, text);
       return { descriptor, releaseBases };
     } catch (error) {
       // 取消不是候选地址失败：不再尝试下一个地址，也不回退到缓存的 descriptor。
       signal?.throwIfAborted();
+      if (error instanceof EnterpriseRuntimeDownloadError) throw error;
       lastError = error;
     }
   }
   if (cachedDescriptorPath && (await pathExists(cachedDescriptorPath))) {
     return {
-      descriptor: readDescriptor(await readFile(cachedDescriptorPath, "utf8")),
+      descriptor: readDescriptor(await readFile(cachedDescriptorPath, "utf8"), enterprise),
       releaseBases,
     };
   }
@@ -225,6 +344,7 @@ async function downloadArchive(
       await rm(temporary, { force: true }).catch(() => undefined);
       // 取消不是候选地址失败：删除临时文件后直接结束，不再尝试下一个地址。
       signal?.throwIfAborted();
+      if (error instanceof EnterpriseRuntimeDownloadError) throw error;
       lastError = error;
     }
   }
@@ -272,6 +392,11 @@ async function resolveReleaseAsset(
     remoteTarget.kind === "ssh"
       ? normalizeRemoteAssetInstallMode(remoteTarget.assetInstallMode)
       : "local-download-upload";
+  const enterprise = remoteTarget.kind === "ssh" ? options.enterpriseRuntime : undefined;
+  if (enterprise && installMode === "remote-download" && !options.metadataOnly) {
+    // 企业下载凭据只属于本机 Host，不能从安装候选 URL 传给 SSH 目标机。
+    throw new EnterpriseRuntimeDownloadError("企业运行时需要鉴权，请切换为本机下载后上传");
+  }
   const cacheRoot = remoteAssets.remoteCacheDir
     ? join(remoteAssets.remoteCacheDir, "source-server", ZCODE_VERSION)
     : null;
@@ -327,8 +452,11 @@ async function resolveReleaseAsset(
   const resolvedDescriptor = await resolveRemoteDescriptor(
     remoteAssets,
     cacheRoot,
-    remoteAssetNetwork,
+    enterprise
+      ? createEnterpriseRuntimeFetch(remoteAssetNetwork, enterprise, target, "manifest")
+      : remoteAssetNetwork,
     options.signal,
+    enterprise,
   );
   const archive = findArchive(resolvedDescriptor.descriptor, target);
   const urls = resolveArchiveUrls(resolvedDescriptor.releaseBases, archive);
@@ -338,17 +466,25 @@ async function resolveReleaseAsset(
       version: ZCODE_VERSION,
       sha256: archive.sha256,
       sizeBytes: archive.sizeBytes,
-      urls,
+      urls: enterprise ? [] : urls,
     };
   }
   if (!cacheRoot)
     throw new Error(`Source Server release cache is unavailable: ${archive.fileName}`);
   return {
-    localArchivePath: await downloadArchive(archive, urls, cacheRoot, remoteAssetNetwork, options),
+    localArchivePath: await downloadArchive(
+      archive,
+      urls,
+      cacheRoot,
+      enterprise
+        ? createEnterpriseRuntimeFetch(remoteAssetNetwork, enterprise, target, "archive")
+        : remoteAssetNetwork,
+      options,
+    ),
     target,
     version: ZCODE_VERSION,
     sha256: archive.sha256,
     sizeBytes: archive.sizeBytes,
-    urls,
+    urls: enterprise ? [] : urls,
   };
 }

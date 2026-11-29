@@ -115,3 +115,30 @@ test("publishes setting declarations without values and rejects duplicate ids", 
   await fixture.save();
   await assert.rejects(fixture.load(), /Duplicate enterprise setting id/);
 });
+
+test("authenticated remote runtime requires HTTPS and a declared secret field", async (t) => {
+  const fixture = await createFixture(t);
+  const config = fixture.manifest.publicConfig;
+  config.remoteRuntimeAuth = { tokenSettingId: "download-token", header: "Private-Token" };
+  await fixture.save();
+  await assert.rejects(fixture.load(), /requires publicConfig.remoteRuntimeReleaseRoot/);
+  config.remoteRuntimeReleaseRoot = "http://release.example.test/";
+  await fixture.save();
+  await assert.rejects(fixture.load(), /remoteRuntimeReleaseRoot/);
+  config.remoteRuntimeReleaseRoot = "https://release.example.test/downloads";
+  config.settings = [{ id: "download-token", type: "text", label: "Token" }];
+  await fixture.save();
+  await assert.rejects(fixture.load(), /requires a declared secret setting/);
+  config.settings[0].type = "secret";
+  config.remoteRuntimeAuth.origins = ["https://assets.example.test/"];
+  await fixture.save();
+  const { publicConfig } = await fixture.load();
+  assert.deepEqual(publicConfig.remoteRuntimeAuth, {
+    tokenSettingId: "download-token",
+    header: "private-token",
+    origins: ["https://assets.example.test"],
+  });
+  config.remoteRuntimeAuth.header = "Host";
+  await fixture.save();
+  await assert.rejects(fixture.load(), /remoteRuntimeAuth.header/);
+});

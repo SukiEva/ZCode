@@ -27,6 +27,11 @@ export interface DesktopEnterpriseConfig {
   readonly botChannel?: { readonly id: string; readonly name: string };
   readonly preinstalledToolsBaseUrl?: string;
   readonly remoteRuntimeReleaseRoot?: string;
+  readonly remoteRuntimeAuth?: {
+    readonly tokenSettingId: string;
+    readonly header?: string;
+    readonly origins?: readonly string[];
+  };
   readonly settings?: readonly DesktopEnterpriseSetting[];
   readonly feedback?:
     | { readonly mode: "embedded" | "disabled" }

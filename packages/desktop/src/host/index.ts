@@ -229,7 +229,10 @@ import {
   createSourceServerManagementService,
   type SourceServerManagementService,
 } from "./sourceServerManagementService.js";
-import { resolveSourceServerReleaseAsset } from "./sourceServerReleaseResolver.js";
+import {
+  resolveSourceServerReleaseAsset,
+  type SourceServerReleaseResolveOptions,
+} from "./sourceServerReleaseResolver.js";
 import { resolveAutomationSubmissionModelSelection } from "./automationModelSelection.js";
 import { createRemoteConnectionProgressContext } from "@zcode/server/remote/remoteConnectionProgressContext.js";
 import {
@@ -1866,6 +1869,7 @@ function resolveHostClientLanguage(): Locale | undefined {
  */
 let replyLanguage: string | null = null;
 let activeHostApiNetworkTransport: HostApiNetworkTransport | null = null;
+let activeEnterpriseRuntime: SourceServerReleaseResolveOptions["enterpriseRuntime"];
 let sourceServerDirectory: SourceServerDirectory | null = null;
 let sourceServerConnectionManager: SourceServerConnectionManager | null = null;
 let sourceServerManagementService: SourceServerManagementService | null = null;
@@ -2105,7 +2109,7 @@ async function createWindowRemoteConnectionHandle(params: {
                 {
                   fetch: requireActiveHostApiNetworkTransport().fetch,
                 },
-                options,
+                { ...options, enterpriseRuntime: activeEnterpriseRuntime },
               ),
             context: {
               signal: params.signal,
@@ -3110,6 +3114,7 @@ async function disposeHostResources(reason: string): Promise<HostShutdownResult>
       });
     }
     activeHostApiNetworkTransport = null;
+    activeEnterpriseRuntime = undefined;
     return shutdownResult;
   })();
 
@@ -3154,6 +3159,7 @@ function disposeHostResourcesBestEffort(reason: string): void {
     } finally {
       activeServices = null;
       activeHostApiNetworkTransport = null;
+      activeEnterpriseRuntime = undefined;
     }
   }
 
@@ -4140,6 +4146,20 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           establishOwner: () => {
             const initializedServices = createLocalServices({
               enterprise,
+              onEnterpriseSettingsReady: (read) => {
+                const auth = desktopEnterpriseConfig?.remoteRuntimeAuth;
+                const releaseRoot = desktopEnterpriseConfig?.remoteRuntimeReleaseRoot;
+                if (!auth || !releaseRoot) return;
+                activeEnterpriseRuntime = {
+                  releaseRoot,
+                  origins: auth.origins ?? [],
+                  header: auth.header,
+                  readToken: () => read(auth.tokenSettingId),
+                  resolveRequestAuth: enterprise?.remoteRuntime?.resolveRequestAuth.bind(
+                    enterprise.remoteRuntime,
+                  ),
+                };
+              },
               // 固定目录与发布目标无关；准备完成后，既有会话下一条命令即可找到入口。
               preinstalledToolsBinDir: resolvePreinstalledToolsBinDir({
                 dataRoot: getZCodeDataRootDir(),
@@ -4445,7 +4465,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
             {
               fetch: hostApiNetworkTransport.fetch,
             },
-            options,
+            { ...options, enterpriseRuntime: activeEnterpriseRuntime },
           );
         sourceServerConnectionManager = new SourceServerConnectionManager({
           directory: sourceServerDirectory,

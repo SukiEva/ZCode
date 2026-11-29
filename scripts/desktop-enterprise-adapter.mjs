@@ -112,6 +112,60 @@ function readSettings(value) {
   });
 }
 
+function readRuntimeUrl(value, field) {
+  const url = new URL(readLinkUrl(value, field));
+  if (url.protocol !== "https:" || url.search || url.hash)
+    throw new Error(`Enterprise desktop adapter has invalid ${field}`);
+  return url;
+}
+
+function readRemoteRuntimeAuth(value, root, settings) {
+  const field = "publicConfig.remoteRuntimeAuth";
+  const auth = readObject(value, field);
+  if (!root) throw new Error(`${field} requires publicConfig.remoteRuntimeReleaseRoot`);
+  const tokenSettingId = readString(auth.tokenSettingId, `${field}.tokenSettingId`);
+  if (!settings?.some((setting) => setting.id === tokenSettingId && setting.type === "secret"))
+    throw new Error(`${field}.tokenSettingId requires a declared secret setting`);
+  const header =
+    auth.header === undefined
+      ? undefined
+      : readString(auth.header, `${field}.header`, /^[a-zA-Z][a-zA-Z0-9-]*$/).toLowerCase();
+  if (
+    header &&
+    [
+      "host",
+      "connection",
+      "content-length",
+      "transfer-encoding",
+      "proxy-authorization",
+      "upgrade",
+      "trailer",
+      "te",
+    ].includes(header)
+  )
+    throw new Error(`Enterprise desktop adapter has invalid ${field}.header`);
+  if (auth.origins !== undefined && !Array.isArray(auth.origins))
+    throw new Error(`${field}.origins must be an array`);
+  return {
+    tokenSettingId,
+    ...(header ? { header } : {}),
+    ...(auth.origins === undefined
+      ? {}
+      : {
+          origins: [
+            ...new Set(
+              auth.origins.map((origin) => {
+                const url = readRuntimeUrl(origin, `${field}.origins`);
+                if (url.pathname !== "/")
+                  throw new Error(`${field}.origins requires HTTPS origins`);
+                return url.origin;
+              }),
+            ),
+          ],
+        }),
+  };
+}
+
 function readMarketplaces(value) {
   if (!Array.isArray(value))
     throw new Error("Enterprise desktop adapter marketplaces must be an array");
@@ -187,6 +241,24 @@ export async function loadDesktopEnterpriseAdapter(
       ? undefined
       : await readEntry(dirname(manifestPath), manifest.providerConfig, "providerConfig");
   if (providerConfig) digest.update(createHash("sha256").update(providerConfig.contents).digest());
+  const settings =
+    publicConfig.settings === undefined ? undefined : readSettings(publicConfig.settings);
+  const remoteRuntimeReleaseRoot =
+    publicConfig.remoteRuntimeReleaseRoot === undefined
+      ? undefined
+      : publicConfig.remoteRuntimeAuth === undefined
+        ? readLinkUrl(
+            publicConfig.remoteRuntimeReleaseRoot,
+            "publicConfig.remoteRuntimeReleaseRoot",
+          )
+        : readRuntimeUrl(
+            publicConfig.remoteRuntimeReleaseRoot,
+            "publicConfig.remoteRuntimeReleaseRoot",
+          ).href;
+  const remoteRuntimeAuth =
+    publicConfig.remoteRuntimeAuth === undefined
+      ? undefined
+      : readRemoteRuntimeAuth(publicConfig.remoteRuntimeAuth, remoteRuntimeReleaseRoot, settings);
 
   return {
     publicConfig: {
@@ -199,9 +271,7 @@ export async function loadDesktopEnterpriseAdapter(
       ...(publicConfig.feedback === undefined
         ? {}
         : { feedback: readFeedback(publicConfig.feedback) }),
-      ...(publicConfig.settings === undefined
-        ? {}
-        : { settings: readSettings(publicConfig.settings) }),
+      ...(settings === undefined ? {} : { settings }),
       ...(publicConfig.updates === undefined ? {} : { updates: publicConfig.updates }),
       ...(publicConfig.preinstalledToolsBaseUrl === undefined
         ? {}
@@ -219,14 +289,8 @@ export async function loadDesktopEnterpriseAdapter(
             },
           }
         : {}),
-      ...(publicConfig.remoteRuntimeReleaseRoot === undefined
-        ? {}
-        : {
-            remoteRuntimeReleaseRoot: readLinkUrl(
-              publicConfig.remoteRuntimeReleaseRoot,
-              "publicConfig.remoteRuntimeReleaseRoot",
-            ),
-          }),
+      ...(remoteRuntimeReleaseRoot ? { remoteRuntimeReleaseRoot } : {}),
+      ...(remoteRuntimeAuth ? { remoteRuntimeAuth } : {}),
       ...(publicConfig.marketplaces === undefined
         ? {}
         : { marketplaces: readMarketplaces(publicConfig.marketplaces) }),
