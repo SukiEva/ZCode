@@ -111,11 +111,14 @@ import { logger, webRemoteControlRelayLogger, flushLocalTtftLogs } from "./logge
 import { markMainLaunchAppReady } from "./desktopLaunchMarks.js";
 import { createCuaPipFocusRouter, resolveCuaPipWindowKey } from "./cuaPipFocusRouter.js";
 import { createDesktopTelemetryFetch } from "./desktopTelemetryFetch.js";
+import { enterpriseMain } from "@zcode/shared/enterprise-main";
 import {
   acknowledgePostUpdateReleaseNotes,
   getAutoUpdaterState,
   hydratePendingPostUpdateReleaseNotes,
   initAutoUpdater,
+  checkEnterpriseUpdate,
+  type EnterpriseMainAdapter,
   onAutoUpdaterStateChanged,
   refreshAutoUpdaterReleaseChannel,
   resolveUpdateFeedSourceFromStartupConfig,
@@ -663,6 +666,12 @@ const settingsFile = join(
   "v2",
   "setting.json",
 );
+const enterpriseUpdate =
+  desktopEnterpriseConfig?.updates
+    ? (enterpriseMain as EnterpriseMainAdapter | undefined)?.update
+    : undefined;
+if (desktopEnterpriseConfig?.updates && !enterpriseUpdate)
+  throw new Error("Enterprise desktop adapter has no update provider");
 let activeAppShutdownPolicy = resolveAppShutdownPolicy("normal", process.platform);
 let activeAppShutdownKind: AppShutdownKind | null = null;
 const WINDOWS_AGENT_FORCE_KILL_TIMEOUT_MS = 2_000;
@@ -2515,7 +2524,10 @@ app.whenReady().then(async () => {
   // 不向 Preview 渠道提供更新。构建期未启用自动更新时同样不更新
   // （见 docs/desktop/build-time-optional-capabilities.md）。
   void initAutoUpdater({
-    enabled: ZCODE_PRODUCT_FLAVOR === "production" && ZCODE_AUTO_UPDATE_ENABLED,
+    enabled: desktopEnterpriseConfig
+      ? Boolean(enterpriseUpdate)
+      : ZCODE_PRODUCT_FLAVOR === "production" && ZCODE_AUTO_UPDATE_ENABLED,
+    enterprise: enterpriseUpdate,
     onBeforeQuitAndInstall: async () => {
       notifyStabilityLifecycle("update_install");
       await prepareAppQuit("auto-update quitAndInstall", "update-install");
@@ -2839,9 +2851,21 @@ app.whenReady().then(async () => {
   // 是面向打包发布客户端的安全门，对未打包 dev 运行时无意义。打包版 app.isPackaged === true，
   // gate 照常生效，对真实用户零影响。
   const skipForceUpdateForLocalDevRuntime = !app.isPackaged;
+  let enterpriseDownloadPage: string | undefined;
   const forceUpdateGuardResult =
-    ZCODE_PRODUCT_FLAVOR === "production" && !skipForceUpdateForLocalDevRuntime
+    (desktopEnterpriseConfig ? Boolean(enterpriseUpdate) : ZCODE_PRODUCT_FLAVOR === "production") &&
+    !skipForceUpdateForLocalDevRuntime
       ? await maybeBlockStartupForForceUpdate({
+          ...(enterpriseUpdate
+            ? {
+                readMinimumVersion: async () => {
+                  const release = await checkEnterpriseUpdate(enterpriseUpdate, mainSettingService);
+                  enterpriseDownloadPage = release?.downloadPage;
+                  return release?.minimumVersion;
+                },
+                readManualDownloadUrl: () => enterpriseDownloadPage,
+              }
+            : {}),
           resolveZcodeJwtToken: () => autoUpdateCredentialService.load("zcodejwttoken"),
           locale: currentApplicationLocale,
           logger,

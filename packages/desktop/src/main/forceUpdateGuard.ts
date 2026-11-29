@@ -36,6 +36,8 @@ export interface ForceUpdateGuardResult {
 }
 
 export interface ForceUpdateGuardOptions {
+  readMinimumVersion?: () => Promise<string | undefined>;
+  readManualDownloadUrl?: () => string | undefined;
   locale: Locale;
   logger: ForceUpdateGuardLogger;
   endpointOrigin?: string;
@@ -159,6 +161,7 @@ async function fetchRemoteForceUpdateConfig(
 }
 
 export async function resolveDesktopForceUpdateRequirement(options: {
+  readMinimumVersion?: () => Promise<string | undefined>;
   logger: ForceUpdateGuardLogger;
   endpointOrigin?: string;
   fetchRemoteConfig?: () => Promise<unknown>;
@@ -176,6 +179,13 @@ export async function resolveDesktopForceUpdateRequirement(options: {
     });
 
   try {
+    if (options.readMinimumVersion) {
+      const minimalVersion = await options.readMinimumVersion();
+      return resolveForceUpdateRequirement({
+        currentVersion: ZCODE_VERSION,
+        forceUpdate: { minimalVersion: minimalVersion ?? "" },
+      });
+    }
     const remoteConfig = await fetchRemoteForceUpdateConfig(
       options.endpointOrigin,
       options.fetchRemoteConfig,
@@ -256,9 +266,11 @@ export async function maybeBlockStartupForForceUpdate(
   }
 
   if (action === "manual") {
-    const url = resolveForceUpdateDownloadUrl(options.locale, options.endpointOrigin);
+    const url = options.readManualDownloadUrl
+      ? options.readManualDownloadUrl()
+      : resolveForceUpdateDownloadUrl(options.locale, options.endpointOrigin);
     options.logger.info(`[force-update] 用户选择手动升级：${url}`);
-    await shell.openExternal(url);
+    if (url && /^https?:\/\//i.test(url)) await shell.openExternal(url);
   }
 
   // 强制升级命中后不能进入主界面；非自动升级路径处理完弹窗后退出，避免露出旧客户端功能。

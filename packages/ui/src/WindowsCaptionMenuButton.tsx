@@ -1,4 +1,4 @@
-import { DesktopCommandIds } from "@zcode/shared";
+import { DesktopCommandIds, desktopEnterpriseConfig } from "@zcode/shared";
 import type { UpdateStatePayload } from "@zcode/shared";
 import { useCallback, useEffect, useState } from "react";
 import { canOpenFeedbackDraft, useFeedbackStore } from "@/feedback/feedbackStore.js";
@@ -72,7 +72,9 @@ export function WindowsCaptionMenuButton({
     visible: false,
   });
   const [showCommunityMenuItem, setShowCommunityMenuItem] = useState(false);
-  const showDesktopUpdateEntry = shouldShowDesktopUpdateEntry();
+  const showDesktopUpdateEntry = desktopEnterpriseConfig
+    ? desktopEnterpriseConfig.updates === true
+    : shouldShowDesktopUpdateEntry();
 
   const syncUpdateState = useCallback(async () => {
     if (!platform.getUpdateState) {

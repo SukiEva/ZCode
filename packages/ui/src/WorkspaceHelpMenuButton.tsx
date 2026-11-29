@@ -55,7 +55,9 @@ export function WorkspaceHelpMenuButton({
   const [preinstalledToolsOpen, setPreinstalledToolsOpen] = useState(false);
   const { url: vulnerabilityReportUrl, loading: vulnerabilityReportLoading } =
     useVulnerabilityReportUrl(open && !desktopEnterpriseConfig);
-  const updateMenu = useDesktopUpdateMenu(isDesktop);
+  const updateMenu = useDesktopUpdateMenu(
+    isDesktop && (!desktopEnterpriseConfig || desktopEnterpriseConfig.updates === true),
+  );
   const openFeedbackSubmit = useFeedbackStore((state) => state.openSubmit);
   const openFeatureRequest = useFeedbackStore((state) => state.openFeatureRequest);
   const helpMenuLabel = intl.formatMessage({ id: "workspaceHeader.help.menu" });

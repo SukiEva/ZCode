@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import type { CustomPublishOptions, PackageFileInfo } from "builder-util-runtime";
 import {
   DEFAULT_ZCODE_ENDPOINT_ORIGIN,
+  ZCODE_VERSION,
   normalizeZCodeEndpointOrigin,
   toBearerAuthorization,
   type ElectronReleaseChannel,
@@ -25,6 +26,7 @@ export const ELECTRON_MANIFEST_API_PATH = "/api/v1/releases/electron/manifest";
 const MANIFEST_ACCEPT_HEADER = "application/x-yaml,text/yaml,text/plain,*/*";
 
 export interface ManifestUpdateProviderOptions extends CustomPublishOptions {
+  enterpriseCheck?: (channel: ElectronReleaseChannel) => Promise<EnterpriseUpdateRelease | null>;
   endpointOrigin?: string;
   manifestUrl?: string;
   deviceMid?: string;
@@ -33,6 +35,13 @@ export interface ManifestUpdateProviderOptions extends CustomPublishOptions {
   resolveEndpointOrigin?: () => string | Promise<string>;
   resolveReleaseChannel?: () => ElectronReleaseChannel | Promise<ElectronReleaseChannel>;
   resolveZcodeJwtToken?: () => Promise<string | null | undefined>;
+}
+
+export interface EnterpriseUpdateRelease {
+  manifest: UpdateInfo;
+  baseUrl: string;
+  minimumVersion?: string;
+  downloadPage?: string;
 }
 
 function normalizeReleaseChannel(channel: string | null | undefined): ElectronReleaseChannel {
@@ -207,8 +216,32 @@ export class ManifestUpdateProvider extends Provider<UpdateInfo> {
   }
 
   override async getLatestVersion(): Promise<UpdateInfo> {
-    const endpointOrigin = await this.resolveEndpointOrigin();
     const releaseChannel = await this.resolveReleaseChannel();
+    if (this.options.enterpriseCheck) {
+      const release = await this.options.enterpriseCheck(releaseChannel);
+      if (!release)
+        return {
+          version: ZCODE_VERSION,
+          files: [],
+          path: "",
+          sha512: "",
+          releaseDate: "",
+          zcodeReleaseChannel: releaseChannel,
+        } as UpdateInfo;
+      this.resolveBaseUrl = new URL(release.baseUrl);
+      if (
+        !["https:", "http:"].includes(this.resolveBaseUrl.protocol) ||
+        this.resolveBaseUrl.username ||
+        this.resolveBaseUrl.password
+      )
+        throw new Error("Invalid enterprise update base URL");
+      return {
+        ...release.manifest,
+        zcodeEnterpriseBaseUrl: this.resolveBaseUrl.href,
+        zcodeReleaseChannel: releaseChannel,
+      } as UpdateInfo;
+    }
+    const endpointOrigin = await this.resolveEndpointOrigin();
     const manifestUrl = buildElectronManifestUrl({
       endpointOrigin,
       manifestUrl: this.options.manifestUrl,
@@ -256,6 +289,14 @@ export class ManifestUpdateProvider extends Provider<UpdateInfo> {
   }
 
   override resolveFiles(updateInfo: UpdateInfo): ResolvedUpdateFileInfo[] {
+    const enterpriseBase = (updateInfo as UpdateInfo & { zcodeEnterpriseBaseUrl?: string })
+      .zcodeEnterpriseBaseUrl;
+    if (enterpriseBase) {
+      const files = resolveManifestFiles(updateInfo, new URL(enterpriseBase), this.linuxExtensions);
+      if (files.some(({ url }) => !["http:", "https:"].includes(url.protocol) || url.username || url.password))
+        throw new Error("Invalid enterprise update artifact URL");
+      return files;
+    }
     return resolveManifestFiles(updateInfo, this.resolveBaseUrl, this.linuxExtensions);
   }
 

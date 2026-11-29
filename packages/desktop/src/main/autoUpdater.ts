@@ -1,5 +1,8 @@
 /* eslint-disable max-lines -- autoUpdater 需要集中维护 Electron 事件、菜单状态与 IPC 交互，过度拆分会让更新状态流更难追踪 */
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import type { DownloadOptions } from "builder-util-runtime";
 import { promisify } from "node:util";
 import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
 import type { ISettingService } from "@zcode/services";
@@ -26,7 +29,11 @@ import {
 } from "@zcode/shared";
 import { logger } from "./logger.js";
 import { verifyWindowsAuthenticodeSignature } from "../../scripts/powershell-command.mjs";
-import { ManifestUpdateProvider, getElectronReleasePlatform } from "./manifestUpdateProvider.js";
+import {
+  ManifestUpdateProvider,
+  getElectronReleasePlatform,
+  type EnterpriseUpdateRelease,
+} from "./manifestUpdateProvider.js";
 
 export const CHECK_FOR_UPDATE_MENU_ID = "check-for-update";
 const AUTO_UPDATE_POLL_INTERVAL_MS = 15 * 60 * 1000;
@@ -117,6 +124,7 @@ const autoUpdaterStateListeners = new Set<(state: UpdateStatePayload) => void>()
 let forceAutoUpdateLastLoggedProgressBucket: number | null = null;
 
 interface InitAutoUpdaterOptions {
+  enterprise?: EnterpriseMainAdapter["update"];
   enabled?: boolean;
   onBeforeQuitAndInstall?: () => void | Promise<void>;
   settingService?: SettingServiceLike;
@@ -125,6 +133,36 @@ interface InitAutoUpdaterOptions {
   deviceMid?: string;
   resolveEndpointOrigin?: () => string | Promise<string>;
   resolveZcodeJwtToken?: () => Promise<string | null | undefined>;
+}
+
+export interface EnterpriseMainAdapter {
+  update?: {
+    check(input: {
+      currentVersion: string;
+      platform: string;
+      channel: ElectronReleaseChannel;
+      signal: AbortSignal;
+    }): Promise<EnterpriseUpdateRelease | null>;
+    download?(input: {
+      url: URL;
+      destination: string;
+      signal: AbortSignal;
+      onProgress: (transferred: number, total: number) => void;
+    }): Promise<void>;
+  };
+}
+
+export async function checkEnterpriseUpdate(
+  update: NonNullable<EnterpriseMainAdapter["update"]>,
+  settings?: SettingServiceLike,
+  channel?: ElectronReleaseChannel,
+): Promise<EnterpriseUpdateRelease | null> {
+  return update.check({
+    currentVersion: ZCODE_VERSION,
+    platform: getElectronReleasePlatform(),
+    channel: channel ?? (await resolveUpdateReleaseChannel(settings)),
+    signal: AbortSignal.timeout(30_000),
+  });
 }
 
 let quitAndInstallState: "idle" | "preparing" | "installing" | "recovering" = "idle";
@@ -922,10 +960,71 @@ async function syncAutoUpdateCheckChannelFromSettings(
 function applyManifestUpdateProvider(options: InitAutoUpdaterOptions): void {
   // 在更新器装配边界再次约束，避免内部调用绕过启动配置解析。
   const manifestUrl = app.isPackaged ? undefined : options.updateFeedSource?.url.trim();
+  const enterprise = options.enterprise;
+  if (enterprise?.download) {
+    const download = enterprise.download.bind(enterprise);
+    const executor = (
+      autoUpdater as unknown as {
+        httpExecutor: {
+          download(url: URL, path: string, options: DownloadOptions): Promise<string>;
+        };
+      }
+    ).httpExecutor;
+    if (!executor) throw new Error("Enterprise update download executor is unavailable");
+    autoUpdater.disableDifferentialDownload = true;
+    executor.download = (url, destination, downloadOptions) =>
+      downloadOptions.cancellationToken.createPromise<string>((resolve, reject, onCancel) => {
+        const abort = new AbortController();
+        onCancel(() => abort.abort());
+        const started = Date.now();
+        let previous = 0;
+        void download({
+          url,
+          destination,
+          signal: abort.signal,
+          onProgress(transferred, total) {
+            if (abort.signal.aborted || total <= 0) return;
+            downloadOptions.onProgress?.({
+              total,
+              transferred,
+              delta: transferred - previous,
+              percent: (transferred * 100) / total,
+              bytesPerSecond: Math.round((transferred * 1_000) / Math.max(Date.now() - started, 1)),
+            });
+            previous = transferred;
+          },
+        })
+          .then(async () => {
+            abort.signal.throwIfAborted();
+            const expected = downloadOptions.sha512 ?? downloadOptions.sha2;
+            if (!expected) throw new Error("Enterprise update is missing its checksum");
+            const hash = createHash(downloadOptions.sha512 ? "sha512" : "sha256");
+            for await (const chunk of createReadStream(destination, { signal: abort.signal }))
+              hash.update(chunk);
+            const encoding =
+              /^[a-f0-9]+$/i.test(expected) &&
+              expected.length === (downloadOptions.sha512 ? 128 : 64)
+                ? "hex"
+                : "base64";
+            if (hash.digest(encoding) !== expected)
+              throw new Error("Enterprise update checksum mismatch");
+            return destination;
+          })
+          .then(resolve, (error: unknown) => {
+            reject(error instanceof Error ? error : new Error("Enterprise update download failed"));
+          });
+      });
+  }
   autoUpdater.setFeedURL({
     provider: "custom",
     updateProvider: ManifestUpdateProvider,
     endpointOrigin: DEFAULT_ZCODE_ENDPOINT_ORIGIN,
+    ...(enterprise
+      ? {
+          enterpriseCheck: (channel: ElectronReleaseChannel) =>
+            checkEnterpriseUpdate(enterprise, options.settingService, channel),
+        }
+      : {}),
     ...(manifestUrl ? { manifestUrl } : {}),
     releasePlatform: getElectronReleasePlatform(),
     deviceMid: options.deviceMid,
