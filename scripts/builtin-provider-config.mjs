@@ -38,11 +38,15 @@ export async function resolveBuiltinProviderBuildEnvironment({
   return normalized;
 }
 
-/** @param {{root?: string, env?: Record<string, string | undefined>}} options */
-export async function loadBuiltinProviderConfig({ root = repositoryRoot, env = process.env } = {}) {
+/** @param {{root?: string, env?: Record<string, string | undefined>, sourceFile?: string}} options */
+export async function loadBuiltinProviderConfig({
+  root = repositoryRoot,
+  env = process.env,
+  sourceFile,
+} = {}) {
   const environment = await resolveBuiltinProviderBuildEnvironment({ root, env });
   const filename = environment === "production" ? "zcode-builtin.json" : "zcode-builtin.test.json";
-  const sourcePath = resolve(root, "config/provider", filename);
+  const sourcePath = sourceFile ?? resolve(root, "config/provider", filename);
   try {
     const content = await readFile(sourcePath, "utf8");
     // 构建期复用运行时的完整 Release 校验，避免打包成功后才发现 Schema 不兼容。
@@ -62,7 +66,7 @@ export async function loadBuiltinProviderConfig({ root = repositoryRoot, env = p
   }
 }
 
-/** @param {{directory: string, root?: string, env?: Record<string, string | undefined>}} options */
+/** @param {{directory: string, root?: string, env?: Record<string, string | undefined>, sourceFile?: string}} options */
 export async function stageBuiltinProviderConfig({ directory, ...options }) {
   const config = await loadBuiltinProviderConfig(options);
   await mkdir(directory, { recursive: true });

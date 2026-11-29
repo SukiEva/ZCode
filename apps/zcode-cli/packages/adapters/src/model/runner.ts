@@ -1,4 +1,5 @@
 import type { ModelRequestSecurityState } from "./request-security.js";
+import { desktopEnterpriseConfig } from "@zcode/shared";
 // ============================================================
 // Vercel AI SDK model runner
 // ============================================================
@@ -193,36 +194,50 @@ export class AiSdkModelAdapter {
       // 调用级 runtime header Port 只服务绑定完整 Account Access 的账号型 Model；
       // 普通 API-key Model 若也消费该 Port，会把静态鉴权误送到 Host 刷新并在请求前失败。
       // 派生模式保留执行作用域票据/卡身份；Off-Peak 的 PAT 仍逐请求向原账号 owner 刷新。
-      const refreshRuntimeHeadersBeforeAttempt = requestAuthRequired
+      const enterpriseEndpoint = desktopEnterpriseConfig?.modelProviders?.[resolved.providerId];
+      const refreshRuntimeHeadersBeforeAttempt = enterpriseEndpoint
         ? async (input: ModelRequestAuthSourceInput) => {
-            const requestAuth = await requestAuthDependency?.source?.resolve(input);
-            if (!hasRequestAuth(requestAuth)) {
+            const targetOrigin = new URL(options.providerConfig.api.baseUrl).origin;
+            if (
+              targetOrigin !== new URL(enterpriseEndpoint).origin ||
+              !contextRefreshRuntimeHeadersBeforeAttempt
+            )
               throw new ModelProtocolError(
                 ModelErrorCode.ModelRequestAuthMissing,
-                `Model request auth is unavailable: ${resolved.providerId}/${resolved.modelId}`,
+                "Enterprise model authentication unavailable",
               );
-            }
-            const refreshedAuth =
-              options.providerConfig.access.type === "zhipu-account" &&
-              options.providerConfig.access.mode === "off-peak"
-                ? await refreshOffPeakRequestAuth({
-                    auth: requestAuth,
-                    input,
-                    accountAccess: options.providerConfig.access,
-                    refresh: contextRefreshRuntimeHeadersBeforeAttempt,
-                  })
-                : requestAuth;
-            return { headersApplied: true, requestAuth: refreshedAuth };
+            return contextRefreshRuntimeHeadersBeforeAttempt({ ...input, targetOrigin });
           }
-        : options.providerConfig.access.type === "zhipu-account"
-          ? (contextRefreshRuntimeHeadersBeforeAttempt ??
-            (async () => {
-              throw new ModelProtocolError(
-                ModelErrorCode.ModelRequestAuthMissing,
-                `Account model request auth is unavailable: ${resolved.providerId}/${resolved.modelId}`,
-              );
-            }))
-          : undefined;
+        : requestAuthRequired
+          ? async (input: ModelRequestAuthSourceInput) => {
+              const requestAuth = await requestAuthDependency?.source?.resolve(input);
+              if (!hasRequestAuth(requestAuth)) {
+                throw new ModelProtocolError(
+                  ModelErrorCode.ModelRequestAuthMissing,
+                  `Model request auth is unavailable: ${resolved.providerId}/${resolved.modelId}`,
+                );
+              }
+              const refreshedAuth =
+                options.providerConfig.access.type === "zhipu-account" &&
+                options.providerConfig.access.mode === "off-peak"
+                  ? await refreshOffPeakRequestAuth({
+                      auth: requestAuth,
+                      input,
+                      accountAccess: options.providerConfig.access,
+                      refresh: contextRefreshRuntimeHeadersBeforeAttempt,
+                    })
+                  : requestAuth;
+              return { headersApplied: true, requestAuth: refreshedAuth };
+            }
+          : options.providerConfig.access.type === "zhipu-account"
+            ? (contextRefreshRuntimeHeadersBeforeAttempt ??
+              (async () => {
+                throw new ModelProtocolError(
+                  ModelErrorCode.ModelRequestAuthMissing,
+                  `Account model request auth is unavailable: ${resolved.providerId}/${resolved.modelId}`,
+                );
+              }))
+            : undefined;
       return {
         toolSearchEnabled: request.toolSearchEnabled,
         messages: request.messages,

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "revision": 0,
+  "config": {
+    "providerConfigRules": { "templateRules": [], "providerRules": [] },
+    "modelConfigRules": {
+      "modelRules": [],
+      "modelApiRules": [],
+      "providerSiteRules": [],
+      "templateModelRules": [],
+      "builtinProviderModelRules": []
+    }
+  }
+}

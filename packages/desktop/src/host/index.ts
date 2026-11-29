@@ -4108,6 +4108,11 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           }
           if (desktopEnterpriseConfig.feedback?.mode === "embedded" && !enterprise?.feedback)
             throw new Error("Enterprise desktop adapter has no embedded feedback backend");
+          if (
+            Object.keys(desktopEnterpriseConfig.modelProviders ?? {}).length &&
+            !enterprise?.modelProvider
+          )
+            throw new Error("Enterprise desktop adapter has no model authentication provider");
         }
         const services = await initializeHostApiNetworkTransportOwner({
           transport: hostApiNetworkTransport,

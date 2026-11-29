@@ -78,6 +78,7 @@ import {
   buildLocalMediaPreviewUrl,
   OAUTH_LINKED_BIGMODEL_KEY,
   OAUTH_SESSION_REVISION_KEY,
+  desktopEnterpriseConfig,
   type DynamicWorkflowMode,
   type ProviderProvisioningSourceTrigger,
   toBearerAuthorization,
@@ -1259,6 +1260,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export interface EnterpriseHostAdapter {
   identity: EnterpriseIdentityAdapter;
+  modelProvider?: {
+    resolveRequestAuth(input: {
+      providerId: string;
+      modelId: string;
+      requestId: string;
+      targetOrigin: string;
+      session: { user: import("@zcode/shared").UserInfo; accessToken: string };
+      signal: AbortSignal;
+    }): Promise<{ apiKey?: string; headers?: Record<string, string> } | undefined>;
+  };
   feedback?: import("./feedback/feedbackService.js").EnterpriseFeedbackBackend;
 }
 
@@ -2415,8 +2426,42 @@ export function createLocalServices(options: {
   // primaryWindowCoordinator 创建并复用已有窗口，renderer 刷新复用原 Host。以后支持多个主窗口时，
   // 删除需要改由 main 跨 Host 协调（docs/git/worktree.md §8.3）。
   const worktreeRemovalGate = createWorktreeRemovalGate();
+  const enterpriseModelProvider = options.enterprise?.modelProvider;
   const zcodeAgentService = createZCodeAgentService({
     credentialCipherProvider,
+    ...(enterpriseModelProvider
+      ? {
+          resolveEnterpriseModelAuth: async (request, signal) => {
+            const expectedEndpoint = desktopEnterpriseConfig?.modelProviders?.[request.providerId];
+            if (!expectedEndpoint || request.targetOrigin !== new URL(expectedEndpoint).origin)
+              throw new Error("enterprise.model_target_unavailable");
+            const session = await oauthService.readEnterpriseSession();
+            if (!session) throw new Error("enterprise.login_required");
+            let auth;
+            try {
+              auth = await enterpriseModelProvider.resolveRequestAuth({
+                providerId: request.providerId,
+                modelId: request.modelSelection.modelId,
+                requestId: request.requestId,
+                targetOrigin: request.targetOrigin,
+                session: { user: session.user, accessToken: session.accessToken },
+                signal,
+              });
+            } catch {
+              throw new Error("enterprise.model_auth_unavailable");
+            }
+            signal.throwIfAborted();
+            const latest = await oauthService.readEnterpriseSession();
+            if (
+              !latest ||
+              latest.revision !== session.revision ||
+              !(auth?.apiKey || Object.keys(auth?.headers ?? {}).length)
+            )
+              throw new Error("enterprise.model_auth_unavailable");
+            return auth;
+          },
+        }
+      : {}),
     ...(options.enterprise
       ? {
           requireEnterpriseSession: async () => {
@@ -3041,15 +3086,27 @@ export function createLocalServices(options: {
       inspectStore: () => credentialService.inspectStore(),
       recoverStore: (fingerprint) => credentialService.recoverStore(fingerprint),
       load: (key) => {
-        if (key === OAUTH_LINKED_BIGMODEL_KEY) throw new Error("Host private credential");
+        if (
+          key === OAUTH_LINKED_BIGMODEL_KEY ||
+          (options.enterprise && (key.startsWith("oauth:") || key === "zcodejwttoken"))
+        )
+          throw new Error("Host private credential");
         return credentialService.load(key);
       },
       save: (key, value) => {
-        if (key === OAUTH_LINKED_BIGMODEL_KEY) throw new Error("Host private credential");
+        if (
+          key === OAUTH_LINKED_BIGMODEL_KEY ||
+          (options.enterprise && (key.startsWith("oauth:") || key === "zcodejwttoken"))
+        )
+          throw new Error("Host private credential");
         return credentialService.save(key, value);
       },
       delete: (key) => {
-        if (key === OAUTH_LINKED_BIGMODEL_KEY) throw new Error("Host private credential");
+        if (
+          key === OAUTH_LINKED_BIGMODEL_KEY ||
+          (options.enterprise && (key.startsWith("oauth:") || key === "zcodejwttoken"))
+        )
+          throw new Error("Host private credential");
         return credentialService.delete(key);
       },
     })

@@ -200,6 +200,7 @@ export class OAuthService implements IOAuthService {
   }
 
   getWebsiteSession() {
+    if ([...this.adapters.values()].some((adapter) => adapter.meta.loginMethods)) return Promise.resolve(null);
     return this.repo.loadWebsiteSession();
   }
 
@@ -281,6 +282,22 @@ export class OAuthService implements IOAuthService {
 
   async restoreCachedSessionState(): Promise<OAuthCachedSessionRestoreResult> {
     return this.withCurrentCredentialStore(() => this.restoreCachedSessionStateInternal());
+  }
+
+  async readEnterpriseSession() {
+    const session = await this.restoreCachedSessionState();
+    if (session.status !== "authenticated") return null;
+    const snapshot = await this.repo.loadSessionSnapshot();
+    const provider = snapshot["oauth:active_provider"];
+    if (!provider || !this.adapters.get(provider)?.meta.loginMethods) return null;
+    const tokens = this.repo.tokenSetFromSnapshot(snapshot, provider);
+    const user = this.repo.profileFromSnapshot(snapshot, provider);
+    if (!tokens || !user || user.id !== session.userInfo.id) return null;
+    return {
+      user: toUserInfo(user),
+      accessToken: tokens.accessToken,
+      revision: snapshot[OAUTH_SESSION_REVISION_KEY],
+    };
   }
 
   private async withCurrentCredentialStore<T>(operation: () => Promise<T>): Promise<T> {
@@ -1135,6 +1152,9 @@ export class OAuthService implements IOAuthService {
           signIn.call(adapter, { username, password: input.password, signal: abort.signal }),
         ),
       );
+    } catch {
+      if (abort.signal.aborted) return null;
+      throw new Error("enterprise.login_failed");
     } finally {
       if (this.pendingState === pending) this.clearPendingState();
     }

@@ -41,6 +41,7 @@ export function createProviderRuntimeHeadersPort(
             workspace,
             modelSelection: { providerId: input.providerId, modelId: input.modelId },
             providerId: input.providerId,
+            ...(input.targetOrigin ? { targetOrigin: input.targetOrigin } : {}),
             ...(input.accountAccess ? { accountAccess: input.accountAccess } : {}),
             ...(input.expectedAccountScope
               ? { expectedAccountScope: input.expectedAccountScope }

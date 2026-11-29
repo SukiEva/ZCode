@@ -2938,6 +2938,7 @@ export const zcodeProviderRuntimeHeadersRequestParamsSchema = z
     workspace: zcodeWorkspaceRefSchema,
     modelSelection: modelSelectionSchema,
     providerId: nonEmptyString,
+    targetOrigin: z.url().optional(),
     accountAccess: zcodeProviderAccountAccessSchema.optional(),
     expectedAccountScope: z
       .string()

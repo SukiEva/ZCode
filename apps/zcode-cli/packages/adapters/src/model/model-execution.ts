@@ -1,4 +1,4 @@
-import { withoutRequestVerificationHeaders } from "@zcode/shared";
+import { desktopEnterpriseConfig, withoutRequestVerificationHeaders } from "@zcode/shared";
 /* eslint-disable max-lines -- AI SDK 模型执行装配集中维护 provider factory、鉴权和网络错误适配，拆分会让状态同步更脆弱。 */
 // ============================================================
 // Vercel AI SDK model execution
@@ -170,6 +170,8 @@ const PROVIDER_BUSINESS_ERROR_WRAPPER_CODE = "PROVIDER_BUSINESS_ERROR";
 const SSE_FRAME_SEPARATOR_PATTERN = /\r\n\r\n|\n\n|\r\r/;
 const AUTHORIZATION_HEADER_NAME = "Authorization";
 
+const ENTERPRISE_HEADER_ONLY_SDK_KEY = "zcode-enterprise-header-only";
+
 export class AiSdkModelExecution {
   private readonly env: EnvRecord;
   private readonly defaultHeaders: Record<string, string>;
@@ -255,7 +257,12 @@ export class AiSdkModelExecution {
     optionMaps: CompiledModelOptionMaps | undefined,
     optionValues: ModelOptionValues | undefined,
   ): AiSdkResolvedModel {
-    const providerConfig = applyModelRequestAuth(snapshot.providerConfig, requestAuth);
+    const enterpriseAuth = Boolean(desktopEnterpriseConfig?.modelProviders?.[snapshot.providerId]);
+    const providerConfig = applyModelRequestAuth(
+      snapshot.providerConfig,
+      requestAuth,
+      enterpriseAuth,
+    );
     // Model 创建时的 Provider 事实必须被冻结在当前 binding 中。若按 providerId 缓存
     // factory，配置更新后创建的新 Model 会错误复用旧 Endpoint / Header / API Key。
     const rawRequestBodyCapture: RawRequestBodyCapture = {};
@@ -297,19 +304,36 @@ export class AiSdkModelExecution {
     const apiKey = this.resolveApiKey(providerConfig);
     // SDK 会合并 factory 默认 header；必须在这里去掉静态来源，才能保证缺失时真正省略。
     const headers = withoutContextOwnedModelHeaders(providerConfig.headers);
+    const baseTransport = this.resolveProviderTransport(providerId);
+    const enterpriseEndpoint = desktopEnterpriseConfig?.modelProviders?.[providerId];
+    const enterpriseTransport: ProviderFetch = async (input, init) => {
+      const target = new URL(input instanceof Request ? input.url : input.toString());
+      if (!enterpriseEndpoint || target.origin !== new URL(enterpriseEndpoint).origin)
+        throw new Error("Enterprise model transport target is unavailable");
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      // SDK 要求存在 API key 才能构造请求。仅使用企业自定义头时移除 SDK 生成的占位鉴权。
+      if (apiKey === ENTERPRISE_HEADER_ONLY_SDK_KEY) {
+        if (headers.get("authorization") === `Bearer ${apiKey}`) headers.delete("authorization");
+        if (headers.get("x-api-key") === apiKey) headers.delete("x-api-key");
+      }
+      return baseTransport(input, { ...init, headers, redirect: "error" });
+    };
     const networkTransport = observeProviderFetch(
-      this.resolveProviderTransport(providerId),
+      enterpriseEndpoint ? enterpriseTransport : baseTransport,
       this.logger,
       providerId,
     );
     // ID 属于当前 attempt，不能放入按 Provider 缓存的 transport，避免切换账号后串用。
-    const providerTransport = this.endpointRoutingPort
-      ? createProviderEndpointRoutingFetch({
-          fetch: networkTransport,
-          routingPort: this.endpointRoutingPort,
-          apiKeyId,
-        })
-      : networkTransport;
+    const providerTransport =
+      this.endpointRoutingPort && !enterpriseEndpoint
+        ? createProviderEndpointRoutingFetch({
+            fetch: networkTransport,
+            routingPort: this.endpointRoutingPort,
+            apiKeyId,
+          })
+        : networkTransport;
     const requestTransport = this.requestSecurity.protectTransport({
       providerId,
       providerConfig,
@@ -456,17 +480,22 @@ function withOpenAiResponsesReplayOptions(
 function applyModelRequestAuth(
   providerConfig: AiSdkProviderConfig,
   requestAuth: ModelRequestAuth | undefined,
+  enterpriseAuth: boolean,
 ): AiSdkProviderConfig {
   if (!requestAuth) return providerConfig;
   const staticHeaders = withoutRequestVerificationHeaders(providerConfig.headers);
   // 账号动态身份头必须先清理静态认证头，避免 SDK 优先使用旧凭据。
   const headers =
-    providerConfig.access.type === "zhipu-account"
+    enterpriseAuth || providerConfig.access.type === "zhipu-account"
       ? withoutModelAuthHeaders(staticHeaders)
       : staticHeaders;
   return {
     ...providerConfig,
-    ...(requestAuth.apiKey ? { apiKey: requestAuth.apiKey } : {}),
+    ...(enterpriseAuth
+      ? { apiKey: requestAuth.apiKey || ENTERPRISE_HEADER_ONLY_SDK_KEY }
+      : requestAuth.apiKey
+        ? { apiKey: requestAuth.apiKey }
+        : {}),
     headers: mergeModelRequestHeaders(headers, requestAuth.headers),
   };
 }

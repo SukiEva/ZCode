@@ -14,6 +14,7 @@ export function createRefreshRuntimeHeadersBeforeModelAttempt(
   },
 ):
   | ((attemptInput: {
+      targetOrigin?: string;
       accountAccess?: ZCodeProviderAccountAccess;
       expectedAccountScope?: string;
       rejectedProjectTokenFingerprint?: string;
@@ -45,6 +46,7 @@ export function createRefreshRuntimeHeadersBeforeModelAttempt(
     // 路由身份：主 runtime 报自己的会话；child runtime 拿到的端口由父 runtime 派生
     // （helpers/child-client-ports.ts），把 sessionId 改写成客户端认识的根会话。
     const refreshResult = await runtimeHeadersPort.refreshBeforeModelRequest({
+      targetOrigin: attemptInput.targetOrigin,
       accountAccess: attemptInput.accountAccess,
       expectedAccountScope: attemptInput.expectedAccountScope,
       rejectedProjectTokenFingerprint: attemptInput.rejectedProjectTokenFingerprint,

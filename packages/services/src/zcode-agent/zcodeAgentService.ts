@@ -482,6 +482,7 @@ interface PendingPermissionRequest {
 }
 
 interface PendingProviderRuntimeHeadersRequest extends PendingPermissionRequest {
+  enterpriseAbort?: AbortController;
   request: ZCodeAgentProviderRuntimeHeadersRequest;
   interactionRequired?: boolean;
   responding?: boolean;
@@ -1152,6 +1153,10 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
   "idleTimeoutMs"
 > {
   requireEnterpriseSession?: () => Promise<void>;
+  resolveEnterpriseModelAuth?: (
+    request: ZCodeProviderRuntimeHeadersRequestParams,
+    signal: AbortSignal,
+  ) => Promise<AccountRequestAuthMaterial | undefined>;
   /** 仅供 MCP 状态探测进程使用，不能把空闲回收传给 chat。 */
   mcpStatusIdleTimeoutMs?: number;
   /** Desktop Host 注入：Agent 插件推荐事实在此单点转成插件业务埋点。 */
@@ -1483,6 +1488,7 @@ export function createZCodeAgentService(
     key: string,
     pending: PendingProviderRuntimeHeadersRequest,
   ): void {
+    pending.enterpriseAbort?.abort();
     pendingProviderRuntimeHeaders.delete(key);
     const { requestId, sessionId, workspace } = pending.request;
     // 先删除再投递，确保晚订阅不会重新启动已取消的请求校验。
@@ -1869,6 +1875,22 @@ export function createZCodeAgentService(
       | (typeof zcodeProviderRuntimeHeadersErrorCode)[keyof typeof zcodeProviderRuntimeHeadersErrorCode]
       | undefined;
     try {
+      if (pending.request.targetOrigin) {
+        const abort = new AbortController();
+        pending.enterpriseAbort = abort;
+        const requestAuth = await options?.resolveEnterpriseModelAuth?.(
+          pending.request,
+          abort.signal,
+        );
+        if (pendingProviderRuntimeHeaders.get(key) !== pending) return;
+        if (!requestAuth) throw new Error("enterprise.model_auth_unavailable");
+        pendingProviderRuntimeHeaders.delete(key);
+        await pending.client.respond(pending.protocolRequestId, {
+          headersApplied: true,
+          requestAuth,
+        });
+        return;
+      }
       const access = pending.request.accountAccess;
       if (requiresRequestVerification(access)) {
         let config: RequestVerificationConfig | null;
