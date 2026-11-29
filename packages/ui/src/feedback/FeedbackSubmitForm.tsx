@@ -7,6 +7,7 @@ import {
   type ClipboardEvent as ReactClipboardEvent,
 } from "react";
 import {
+  desktopEnterpriseConfig,
   type FeedbackTicketModule,
   type FeedbackTicketSeverity,
   type FeedbackTicketType,
@@ -102,7 +103,9 @@ export function FeedbackSubmitForm({
   const [contact, setContact] = useState(() => readFeedbackContactPreference());
   const [screenshots, setScreenshots] = useState<ScreenshotAttachmentDraft[]>([]);
   // 新反馈默认附带诊断日志；显式草稿值保留用户取消勾选及后台恢复时的选择。
-  const [includeLogs, setIncludeLogs] = useState(initialDraft?.includeLogs ?? true);
+  const [includeLogs, setIncludeLogs] = useState(
+    initialDraft?.includeLogs ?? !desktopEnterpriseConfig,
+  );
   const [ticketType, setTicketType] = useState<FeedbackTicketType>(DEFAULT_FEEDBACK_TYPE);
   const [ticketSeverity, setTicketSeverity] =
     useState<FeedbackTicketSeverity>(DEFAULT_FEEDBACK_SEVERITY);
@@ -122,7 +125,7 @@ export function FeedbackSubmitForm({
     setTicketType(draft.type ?? DEFAULT_FEEDBACK_TYPE);
     setTicketSeverity(draft.severity ?? DEFAULT_FEEDBACK_SEVERITY);
     setTicketModule(draft.module ?? DEFAULT_FEEDBACK_MODULE);
-    setIncludeLogs(draft.includeLogs ?? true);
+    setIncludeLogs(draft.includeLogs ?? !desktopEnterpriseConfig);
     setScreenshots(
       (draft.screenshots ?? []).map((item, index) => ({
         id: `draft-${Date.now()}-${index}`,

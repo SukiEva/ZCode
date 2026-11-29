@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu } from "electron";
 import {
   DesktopCommandIds,
+  isDesktopFeedbackAvailable,
   desktopMenuMessageIds,
   getDesktopMenuMessage,
   isValidShortcutBinding,
@@ -346,6 +347,7 @@ function buildApplicationMenuTemplate(options: {
         { type: "separator" as const },
         {
           label: getLabel(desktopMenuMessageIds.helpFeedback),
+          visible: isDesktopFeedbackAvailable(options.currentApplicationLocale),
           click: () => void options.executeDesktopCommand(DesktopCommandIds.OpenFeedback),
         },
         {

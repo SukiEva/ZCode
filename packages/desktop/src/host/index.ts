@@ -4106,6 +4106,8 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           ) {
             throw new Error("Enterprise desktop adapter has an invalid identity provider");
           }
+          if (desktopEnterpriseConfig.feedback?.mode === "embedded" && !enterprise?.feedback)
+            throw new Error("Enterprise desktop adapter has no embedded feedback backend");
         }
         const services = await initializeHostApiNetworkTransportOwner({
           transport: hostApiNetworkTransport,

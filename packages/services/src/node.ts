@@ -346,6 +346,7 @@ export { createOutputStyleService } from "./output-style/outputStyleService.js";
 export { createSettingsSyncService } from "./settings-sync/settingsSyncService.js";
 export { createFeedbackDiagnosticArchive } from "./feedback/feedbackLogArchive.js";
 export { createFeedbackService } from "./feedback/feedbackService.js";
+export type { EnterpriseFeedbackBackend } from "./feedback/feedbackService.js";
 export type { CreateFeedbackServiceOptions } from "./feedback/feedbackService.js";
 export { createLocalPromptAttachmentTransferService } from "./prompt-attachment-transfer/promptAttachmentTransferService.js";
 export {
@@ -1258,6 +1259,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export interface EnterpriseHostAdapter {
   identity: EnterpriseIdentityAdapter;
+  feedback?: import("./feedback/feedbackService.js").EnterpriseFeedbackBackend;
 }
 
 export function createLocalServices(options: {
@@ -3334,6 +3336,7 @@ export function createLocalServices(options: {
       IFeedbackService,
       createFeedbackService({
         ...options?.feedback,
+        ...(options.enterprise ? { enterprise: { backend: options.enterprise.feedback } } : {}),
         apiClient,
         credentialService,
         oauthService,

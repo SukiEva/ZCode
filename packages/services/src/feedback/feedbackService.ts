@@ -15,6 +15,7 @@ import {
 } from "@zcode/shared";
 import { Emitter } from "@zcode/rpc";
 import { arch, platform, release, type as osType } from "node:os";
+import { randomUUID } from "node:crypto";
 
 import type { LocalCredentialService } from "../credential/credentialService.js";
 import type { IOAuthService } from "../oauth/oauth.js";
@@ -30,7 +31,13 @@ import { getFeedbackAttachmentDir } from "../paths.js";
 const ZCODE_JWT_TOKEN_KEY = "zcodejwttoken";
 const FEEDBACK_ACCESS_TOKEN_KEY = "zcodefeedbackaccesstoken";
 
+export type EnterpriseFeedbackBackend = Pick<
+  FeedbackHttpClient,
+  "create" | "list" | "get" | "comment" | "uploadFile"
+>;
+
 export interface CreateFeedbackServiceOptions {
+  enterprise?: { backend?: EnterpriseFeedbackBackend };
   credentialService: Pick<LocalCredentialService, "load" | "saveIfAbsent" | "deleteIfEquals">;
   oauthService: IOAuthService;
   apiClient: ApiClient;
@@ -82,10 +89,12 @@ function buildDeviceSnapshot(): FeedbackDeviceInfo {
 }
 
 export function createFeedbackService(options: CreateFeedbackServiceOptions): IFeedbackService {
-  const httpClient = new FeedbackHttpClient({
-    baseUrl: resolveApiBaseUrl(options.apiBaseUrl),
-    apiClient: options.apiClient,
-  });
+  const httpClient =
+    options.enterprise?.backend ??
+    new FeedbackHttpClient({
+      baseUrl: resolveApiBaseUrl(options.apiBaseUrl),
+      apiClient: options.apiClient,
+    });
   const uploadProgressEmitters = new Map<string, Emitter<FeedbackUploadProgress>>();
   const activeUploadControllers = new Map<string, AbortController>();
   const activeCreateControllers = new Map<string, AbortController>();
@@ -97,6 +106,10 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
   // 已登录只带 JWT，未登录只带 access token。两者都没有时调用方不能发请求：
   // 服务端会把不带凭证的请求按通参里的 X-Device-Mid 当成旧版身份。
   async function loadRequestAuth(): Promise<FeedbackRequestAuth | undefined> {
+    if (options.enterprise) {
+      if (!options.enterprise.backend) throw new Error("enterprise.feedback_unavailable");
+      return { headers: {} };
+    }
     const jwtToken = await loadCredential(ZCODE_JWT_TOKEN_KEY);
     if (jwtToken) {
       return userRequestAuth(jwtToken);
@@ -119,6 +132,8 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
   async function ensureAccessToken(signal: AbortSignal): Promise<string> {
     const stored = await loadCredential(FEEDBACK_ACCESS_TOKEN_KEY);
     if (stored) return stored;
+    if (!(httpClient instanceof FeedbackHttpClient))
+      throw new Error("enterprise.feedback_unavailable");
     const issued = await httpClient.issueAccessToken(signal);
     return options.credentialService.saveIfAbsent(FEEDBACK_ACCESS_TOKEN_KEY, issued);
   }
@@ -148,7 +163,15 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
   async function createTicket(
     input: CreateFeedbackTicketInput,
     signal: AbortSignal,
+    operationId?: string,
   ): Promise<FeedbackTicketDetail> {
+    if (options.enterprise) {
+      const auth = await requireRequestAuth();
+      return httpClient.create(input, auth.headers, {
+        signal,
+        operationId: operationId ?? randomUUID(),
+      });
+    }
     const jwtToken = await loadCredential(ZCODE_JWT_TOKEN_KEY);
     if (jwtToken) {
       return httpClient.create(input, userRequestAuth(jwtToken).headers, { signal });
@@ -193,7 +216,7 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
         activeCreateControllers.set(operationId, controller);
       }
       try {
-        return await createTicket({ ...input, device }, controller.signal);
+        return await createTicket({ ...input, device }, controller.signal, operationId);
       } finally {
         if (operationId && activeCreateControllers.get(operationId) === controller) {
           activeCreateControllers.delete(operationId);

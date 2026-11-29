@@ -1,9 +1,13 @@
 import { create } from "zustand";
-import type {
-  FeedbackTicketModule,
-  FeedbackTicketSeverity,
-  FeedbackTicketType,
+import {
+  desktopEnterpriseConfig,
+  type FeedbackTicketModule,
+  type FeedbackTicketSeverity,
+  type FeedbackTicketType,
 } from "@zcode/shared";
+
+export const canOpenFeedbackDraft =
+  !desktopEnterpriseConfig || desktopEnterpriseConfig.feedback?.mode === "embedded";
 
 type FeedbackTab = "submit" | "tickets";
 
@@ -62,7 +66,7 @@ export const useFeedbackStore = create<FeedbackUiState>((set) => ({
       open: true,
       featureRequestOpen: false,
       tab: "submit",
-      submitDraft: draft ?? null,
+      submitDraft: desktopEnterpriseConfig ? { ...draft, includeLogs: false } : (draft ?? null),
       submissionJobId: null,
       selectedTicketId: null,
     }),

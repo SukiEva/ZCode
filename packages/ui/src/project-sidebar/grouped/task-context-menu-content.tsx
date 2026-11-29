@@ -1,3 +1,4 @@
+import { canOpenFeedbackDraft } from "@/feedback/feedbackStore.js";
 import { SidebarNativeTooltip } from "@/ControlHintTooltip.js";
 import type { ProjectTask as ZCodeTaskMeta } from "@/project-sidebar/contract.js";
 
@@ -211,10 +212,14 @@ export function GroupedTaskContextMenuContent({
           {intl.formatMessage({ id: "appHeader.goToProviderConfig" })}
         </span>
       </ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem onSelect={onOpenTaskFeedback}>
-        {intl.formatMessage({ id: "taskList.feedback" })}
-      </ContextMenuItem>
+      {canOpenFeedbackDraft && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={onOpenTaskFeedback}>
+            {intl.formatMessage({ id: "taskList.feedback" })}
+          </ContextMenuItem>
+        </>
+      )}
     </ContextMenuContent>
   );
 }

@@ -1,7 +1,7 @@
 import { DesktopCommandIds } from "@zcode/shared";
 import type { UpdateStatePayload } from "@zcode/shared";
 import { useCallback, useEffect, useState } from "react";
-import { useFeedbackStore } from "@/feedback/feedbackStore.js";
+import { canOpenFeedbackDraft, useFeedbackStore } from "@/feedback/feedbackStore.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { createHelpMenuActionHandlers } from "@/lib/helpMenuActions.js";
@@ -263,12 +263,16 @@ export function WindowsCaptionMenuButton({
           {intl.formatMessage({ id: "titleBar.menu.help.resourceManager" })}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={helpMenuActions.openIssueReport}>
-          {intl.formatMessage({ id: "titleBar.menu.help.feedback" })}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={openFeatureRequest}>
-          {intl.formatMessage({ id: "workspaceHeader.help.productRequest" })}
-        </DropdownMenuItem>
+        {helpMenuActions.openIssueReport && (
+          <DropdownMenuItem onSelect={helpMenuActions.openIssueReport}>
+            {intl.formatMessage({ id: "titleBar.menu.help.feedback" })}
+          </DropdownMenuItem>
+        )}
+        {canOpenFeedbackDraft && (
+          <DropdownMenuItem onSelect={openFeatureRequest}>
+            {intl.formatMessage({ id: "workspaceHeader.help.productRequest" })}
+          </DropdownMenuItem>
+        )}
         {showCommunityMenuItem ? (
           <DropdownMenuItem
             onSelect={() => handleExecuteDesktopCommand(DesktopCommandIds.OpenCommunity)}

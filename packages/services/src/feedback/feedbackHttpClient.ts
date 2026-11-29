@@ -53,6 +53,7 @@ interface FeedbackUploadFileOptions {
 }
 
 interface FeedbackCreateRequestOptions {
+  operationId?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
 }

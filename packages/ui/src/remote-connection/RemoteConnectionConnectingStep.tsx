@@ -31,7 +31,7 @@ import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
 import type { RemoteConnectionLogEntry } from "@/hooks/useRemoteConnectionLogs.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { useFeedbackStore } from "@/feedback/feedbackStore.js";
+import { canOpenFeedbackDraft, useFeedbackStore } from "@/feedback/feedbackStore.js";
 import {
   formatRemoteLinkRailTarget,
   formatRemoteLinkRailDevice,
@@ -675,16 +675,18 @@ export function RemoteConnectionConnectingStep({
           >
             {intl.formatMessage({ id: "remote.backToConnection" })}
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              void handleOpenFeedback();
-            }}
-          >
-            {intl.formatMessage({ id: "remoteConnection.feedback" })}
-          </Button>
+          {canOpenFeedbackDraft && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                void handleOpenFeedback();
+              }}
+            >
+              {intl.formatMessage({ id: "remoteConnection.feedback" })}
+            </Button>
+          )}
         </div>
       </div>
     ) : null;

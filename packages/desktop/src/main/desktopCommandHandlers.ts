@@ -5,6 +5,8 @@ import {
   buildZCodeEndpointUrls,
   DEFAULT_ZCODE_ENDPOINT_ORIGIN,
   DesktopCommandIds,
+  desktopEnterpriseConfig,
+  resolveDesktopEnterpriseLink,
   REWARDS_PARTITION,
   TEST_ZCODE_ENDPOINT_ORIGIN,
   getCommunityUrlFromConfigs,
@@ -710,6 +712,16 @@ export async function executeDesktopCommand(options: {
       restartAppAfterCrash(options.logger);
       return;
     case DesktopCommandIds.OpenFeedback:
+      if (desktopEnterpriseConfig) {
+        const feedback = desktopEnterpriseConfig.feedback;
+        if (feedback?.mode === "embedded")
+          resolveTargetWindow(targetWindow)?.webContents.send(PlatformChannels.OpenFeedbackDialog);
+        if (feedback?.mode === "link") {
+          const url = resolveDesktopEnterpriseLink(feedback.url, options.currentApplicationLocale);
+          if (url) await shell.openExternal(url);
+        }
+        return;
+      }
       await openFeedback(options.logger, targetWindow, options.fetchHelpConfig);
       return;
     case DesktopCommandIds.OpenCommunity:

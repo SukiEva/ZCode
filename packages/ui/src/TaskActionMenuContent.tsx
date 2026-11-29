@@ -1,3 +1,4 @@
+import { canOpenFeedbackDraft } from "@/feedback/feedbackStore.js";
 interface TaskActionMenuItemProps {
   children: React.ReactNode;
   "data-testid"?: string;
@@ -221,7 +222,7 @@ export function TaskActionMenuContent({
           </Item>
         </>
       ) : null}
-      {onOpenTaskFeedback ? (
+      {canOpenFeedbackDraft && onOpenTaskFeedback ? (
         <>
           <Separator />
           <Item disabled={taskTargetActionsDisabled} onSelect={onOpenTaskFeedback}>
