@@ -63,6 +63,7 @@ export function WindowsCaptionMenuButton({
   const helpMenuActions = createHelpMenuActionHandlers({
     platform,
     intl,
+    locale,
     openSubmit: openFeedbackSubmit,
   });
   const [updateState, setUpdateState] = useState<UpdateStatePayload | null>(null);
@@ -275,9 +276,11 @@ export function WindowsCaptionMenuButton({
             {intl.formatMessage({ id: "sidebar.menu.community" })}
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem onSelect={helpMenuActions.openProductDocs}>
-          {intl.formatMessage({ id: "workspaceHeader.help.docs" })}
-        </DropdownMenuItem>
+        {helpMenuActions.openProductDocs && (
+          <DropdownMenuItem onSelect={helpMenuActions.openProductDocs}>
+            {intl.formatMessage({ id: "workspaceHeader.help.docs" })}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={helpMenuActions.exportLogs}>
           {intl.formatMessage({ id: "titleBar.menu.help.exportLogs" })}
         </DropdownMenuItem>

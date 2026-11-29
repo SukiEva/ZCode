@@ -55,7 +55,7 @@ import {
   type SettingsSectionId,
 } from "@/lib/settingsNavigation.js";
 import { runWorkspaceVisibleCommand } from "@/lib/workspaceVisibleCommand.js";
-import { ZCODE_PRODUCT_DOCS_URL } from "@/lib/productDocs.js";
+import { resolveProductDocumentationUrl } from "@/lib/productDocs.js";
 import appLogoUrl from "@/assets/provider-icons/logo-zai.svg";
 import { resolveTheme } from "@/useTheme.js";
 import { WorkspaceShellLayout } from "@/app-shell/WorkspaceShellLayout.js";
@@ -750,9 +750,10 @@ export function App({
     };
   }, [openFeedbackSubmit, openFeedbackTickets, platform]);
   const handleOpenCommunity = useCallback(() => platform.openCommunity(), [platform]);
+  const documentationUrl = resolveProductDocumentationUrl(locale);
   const handleOpenProductDocs = useCallback(() => {
-    platform.openExternal(ZCODE_PRODUCT_DOCS_URL);
-  }, [platform]);
+    if (documentationUrl) platform.openExternal(documentationUrl);
+  }, [documentationUrl, platform]);
   const themeTarget = resolveTheme(theme) === "dark" ? "light" : "dark";
   const handleSwitchTheme = useCallback(() => {
     setTheme(themeTarget);
@@ -1131,7 +1132,7 @@ export function App({
           switchTheme: handleSwitchTheme,
           openFeedback: handleOpenFeedback,
           openCommunity: handleOpenCommunity,
-          openProductDocs: handleOpenProductDocs,
+          openProductDocs: documentationUrl ? handleOpenProductDocs : undefined,
           login: onLogin,
           logout: onLogout,
           toggleSidebar: () => runVisibleWorkspaceCommand(handleToggleSidebar),
@@ -1157,6 +1158,7 @@ export function App({
       canOpenCommunityFromQuickPick,
       handleOpenCommunity,
       handleOpenFeedback,
+      documentationUrl,
       handleOpenProductDocs,
       handleOpenSettingsSection,
       handleSwitchTheme,

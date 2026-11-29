@@ -48,7 +48,7 @@ export function WorkspaceHelpMenuButton({
    */
   isDesktop?: boolean;
 }) {
-  const { intl } = useZCodeIntl();
+  const { intl, locale } = useZCodeIntl();
   const platform = usePlatform();
   const [open, setOpen] = useState(false);
   const [preinstalledToolsOpen, setPreinstalledToolsOpen] = useState(false);
@@ -61,6 +61,7 @@ export function WorkspaceHelpMenuButton({
   const helpMenuActions = createHelpMenuActionHandlers({
     platform,
     intl,
+    locale,
     openSubmit: openFeedbackSubmit,
   });
   const handleOpenCommunity = () => {
@@ -113,10 +114,12 @@ export function WorkspaceHelpMenuButton({
           align="end"
           className="min-w-0 w-max [&_[data-slot=dropdown-menu-item]]:pr-6"
         >
-          <DropdownMenuItem onSelect={helpMenuActions.openProductDocs}>
-            <BookOpenIcon className="size-4" />
-            {intl.formatMessage({ id: "workspaceHeader.help.docs" })}
-          </DropdownMenuItem>
+          {helpMenuActions.openProductDocs && (
+            <DropdownMenuItem onSelect={helpMenuActions.openProductDocs}>
+              <BookOpenIcon className="size-4" />
+              {intl.formatMessage({ id: "workspaceHeader.help.docs" })}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={handleOpenCommunity}>
             <UsersIcon className="size-4" />
             {intl.formatMessage({ id: "workspaceHeader.help.community" })}
