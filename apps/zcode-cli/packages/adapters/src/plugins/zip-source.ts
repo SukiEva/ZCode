@@ -34,6 +34,7 @@ export interface ResolvedZipPluginSourceRoot {
 }
 
 export interface ResolveZipPluginSourceInput {
+  resolveHeaders?: (url: string) => Promise<Record<string, string> | undefined>;
   headers?: Record<string, string>;
   path?: string;
   sha256: string;
@@ -43,6 +44,7 @@ export interface ResolveZipPluginSourceInput {
 }
 
 export interface ResolveHttpZipSourceInput {
+  resolveHeaders?: (url: string) => Promise<Record<string, string> | undefined>;
   headers?: Record<string, string>;
   path?: string;
   requireSingleRoot?: boolean;
@@ -75,6 +77,7 @@ export async function resolveZipPluginSource(
 ): Promise<ResolvedZipPluginSourceRoot> {
   validateZipSourceInput(input);
   const resolved = await resolveHttpZipSource({
+    resolveHeaders: input.resolveHeaders,
     headers: input.headers,
     path: input.path,
     sha256: input.sha256,
@@ -104,6 +107,7 @@ export async function resolveHttpZipSource(
   try {
     throwIfAborted(input.signal);
     const zipBytes = await downloadZipArchive({
+      resolveHeaders: input.resolveHeaders,
       headers: input.headers,
       signal: input.signal,
       url: input.url,
@@ -167,6 +171,7 @@ function validateZipSourceInput(input: ResolveZipPluginSourceInput): void {
 }
 
 async function downloadZipArchive(input: {
+  resolveHeaders?: (url: string) => Promise<Record<string, string> | undefined>;
   headers?: Record<string, string>;
   signal?: AbortSignal;
   url: string;
@@ -182,10 +187,13 @@ async function downloadZipArchive(input: {
   for (let redirectCount = 0; redirectCount <= ZIP_MAX_REDIRECTS; redirectCount += 1) {
     throwIfAborted(input.signal);
     validateZipDownloadUrl(currentUrl);
+    const requestHeaders = input.resolveHeaders
+      ? { ...currentHeaders, ...(await input.resolveHeaders(currentUrl)) }
+      : currentHeaders;
     const request = () =>
       client.request(
         {
-          headers: currentHeaders,
+          headers: requestHeaders,
           maxResponseBytes: ZIP_DOWNLOAD_MAX_BYTES,
           method: "GET",
           redirect: "manual",

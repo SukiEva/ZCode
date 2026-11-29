@@ -11,7 +11,12 @@ import type {
   PluginStoreRegion,
 } from "@zcode/contracts";
 import { isOfficialMarketplaceId, ZCODE_OFFICIAL_PLUGIN_MARKETPLACE } from "@zcode/contracts";
-import { DEFAULT_PLUGIN_MARKETPLACES, sanitizeZCodeRuntimeEnv } from "@zcode/shared";
+import {
+  DEFAULT_PLUGIN_MARKETPLACES,
+  desktopEnterpriseConfig,
+  sanitizeZCodeRuntimeEnv,
+} from "@zcode/shared";
+import { enterpriseAgent } from "@zcode/shared/enterprise-agent";
 import { loadPluginMcpServerDefinitions, resolvePluginMcpServers } from "./mcp.js";
 import {
   appendPluginSourceCleanupError,
@@ -87,6 +92,40 @@ export type MarketplaceSource =
   | { hostPattern: string; source: "hostPattern" }
   | { pathPattern: string; source: "pathPattern" }
   | { source: "settings"; marketplace: PluginMarketplaceManifest };
+
+export interface EnterpriseAgentAdapter {
+  resolveMarketplaceAuth?(input: {
+    marketplaceId: string;
+    url: string;
+    purpose: "manifest" | "git" | "archive";
+    signal?: AbortSignal;
+  }): Promise<Record<string, string> | undefined>;
+}
+
+async function resolveEnterpriseMarketplaceHeaders(
+  url: string,
+  purpose: "manifest" | "git" | "archive",
+  signal?: AbortSignal,
+  marketplaceId?: string,
+): Promise<Record<string, string> | undefined> {
+  if (!desktopEnterpriseConfig) return undefined;
+  const target = new URL(url);
+  if (target.username || target.password) throw new Error("Marketplace URL must omit credentials");
+  if (target.protocol === "file:") return undefined;
+  const source = desktopEnterpriseConfig.marketplaces?.find(
+    (marketplace) =>
+      marketplace.id === marketplaceId &&
+      (new URL(marketplace.url).origin === target.origin ||
+        marketplace.origins?.includes(target.origin)),
+  );
+  if (!source) throw new Error("enterprise.marketplace_target_unavailable");
+  return (enterpriseAgent as EnterpriseAgentAdapter | undefined)?.resolveMarketplaceAuth?.({
+    marketplaceId: source.id,
+    url,
+    purpose,
+    signal,
+  });
+}
 
 export interface PluginMarketplaceEntry {
   name: string;
@@ -354,6 +393,31 @@ export async function ensureDefaultPluginMarketplaces(
   const known = loadKnownMarketplacesSync(storageRoot);
   const existingIds = new Set(known.map((record) => record.id));
   const now = new Date().toISOString();
+  if (desktopEnterpriseConfig) {
+    const configured = desktopEnterpriseConfig.marketplaces ?? [];
+    const ids = new Set(configured.map((item) => item.id));
+    const next = [
+      ...known.filter(
+        (record) =>
+          !ids.has(record.id) &&
+          !DEFAULT_PLUGIN_MARKETPLACES.some((marketplace) => record.id === marketplace.id),
+      ),
+      ...configured.map((item): KnownMarketplaceRecord => {
+        const existing = known.find((record) => record.id === item.id);
+        const source: MarketplaceSource =
+          item.source === "git"
+            ? { source: "git", url: item.url, ...(item.ref ? { ref: item.ref } : {}) }
+            : { source: "url", url: item.url };
+        if (existing && JSON.stringify(existing.source) === JSON.stringify(source)) {
+          return { ...existing, name: item.name };
+        }
+        return { id: item.id, name: item.name, source, addedAt: now, pluginCount: 0 };
+      }),
+    ];
+    if (JSON.stringify(next) !== JSON.stringify(known))
+      await writeKnownMarketplaces(storageRoot, next);
+    return next;
+  }
   const missing = DEFAULT_PLUGIN_MARKETPLACES.filter(
     (marketplace) => !existingIds.has(marketplace.id),
   ).map(
@@ -437,6 +501,7 @@ export async function addMarketplace(input: {
         ? loadClaudePluginIconSources(input.storageRoot, operationSignal)
         : null;
     loaded = await loadMarketplaceFromSource(input.source, input.storageRoot, {
+      marketplaceId: input.expectedId ?? input.trustedId,
       persist: false,
       signal: operationSignal,
     });
@@ -446,9 +511,10 @@ export async function addMarketplace(input: {
         `Cannot add a marketplace named "${loaded.manifest.name}": that id is reserved for the official marketplace.`,
       );
     }
-    if (input.expectedId && loaded.manifest.name !== input.expectedId) {
+    const expectedId = input.expectedId ?? (desktopEnterpriseConfig ? input.trustedId : undefined);
+    if (expectedId && loaded.manifest.name !== expectedId) {
       throw new Error(
-        `Marketplace declaration id mismatch: expected ${input.expectedId}, received ${loaded.manifest.name}`,
+        `Marketplace declaration id mismatch: expected ${expectedId}, received ${loaded.manifest.name}`,
       );
     }
     if (
@@ -623,6 +689,7 @@ async function loadClaudePluginIconSources(
   storageRoot: string,
   operationSignal?: AbortSignal,
 ): Promise<Map<string, string>> {
+  if (desktopEnterpriseConfig) return new Map();
   const cachePath = join(storageRoot, PLUGIN_ICON_SOURCES_FILE);
   const cached = (): Map<string, string> => parsePluginIconSources(readJsonFileSync(cachePath));
   const controller = new AbortController();
@@ -664,18 +731,34 @@ async function requestMarketplaceJson(
   headers?: Record<string, string>,
   signal?: AbortSignal,
   timeoutMs = MARKETPLACE_JSON_TIMEOUT_MS,
+  marketplaceId?: string,
 ): Promise<unknown> {
   const client = createNodeWebFetchHttpClientAdapter({
     env: process.env,
     maxResponseBytes: MARKETPLACE_JSON_MAX_BYTES,
     timeoutMs,
   });
+  const sourceId =
+    marketplaceId ??
+    desktopEnterpriseConfig?.marketplaces?.find((marketplace) => marketplace.url === url)?.id;
+  if (desktopEnterpriseConfig && !sourceId)
+    throw new Error("enterprise.marketplace_target_unavailable");
   let currentHeaders = headers;
   let currentUrl = url;
   for (let redirectCount = 0; redirectCount <= MARKETPLACE_JSON_MAX_REDIRECTS; redirectCount += 1) {
+    const enterpriseHeaders = await resolveEnterpriseMarketplaceHeaders(
+      currentUrl,
+      "manifest",
+      signal,
+      sourceId,
+    );
     const response = await client.request(
       {
-        ...(currentHeaders ? { headers: currentHeaders } : {}),
+        ...(enterpriseHeaders
+          ? { headers: { ...currentHeaders, ...enterpriseHeaders } }
+          : currentHeaders
+            ? { headers: currentHeaders }
+            : {}),
         method: "GET",
         redirect: "manual",
         url: currentUrl,
@@ -765,6 +848,11 @@ export function loadMarketplaceManifestSync(
   storageRoot: string,
   marketplace: string,
 ): PluginMarketplaceManifest | null {
+  if (
+    desktopEnterpriseConfig?.marketplaces?.some((source) => source.id === marketplace) &&
+    !loadKnownMarketplacesSync(storageRoot).find((record) => record.id === marketplace)?.lastUpdated
+  )
+    return null;
   const manifestPath = getMarketplaceManifestPath(storageRoot, marketplace);
   // 崩溃残留先恢复；若 writer 仍活跃，则在权威 known state 落盘前读 backup，
   // 落盘后读新 target，避免 overview 看见跨代 manifest/summary。
@@ -1135,6 +1223,7 @@ export async function validateMarketplaceSource(input: {
   let loaded: LoadMarketplaceResult | null = null;
   try {
     loaded = await loadMarketplaceFromSource(input.source, input.storageRoot, {
+      marketplaceId: input.expectedId,
       persist: false,
       signal: input.signal,
     });
@@ -1480,6 +1569,7 @@ async function resolvePluginSourceRoot(input: {
       const repo = readRequiredPluginSourceString(source, "repo", "GitHub repo");
       const url = `https://github.com/${repo}.git`;
       return resolveRepositoryPluginSource({
+        marketplaceId: input.marketplace,
         path: typeof source.path === "string" ? source.path : undefined,
         ref: typeof source.ref === "string" ? source.ref : undefined,
         signal: input.signal,
@@ -1489,6 +1579,7 @@ async function resolvePluginSourceRoot(input: {
     }
     if (sourceKind === "git") {
       return resolveRepositoryPluginSource({
+        marketplaceId: input.marketplace,
         path: typeof source.path === "string" ? source.path : undefined,
         ref: typeof source.ref === "string" ? source.ref : undefined,
         signal: input.signal,
@@ -1502,6 +1593,17 @@ async function resolvePluginSourceRoot(input: {
       if (sourceType === "zip") {
         return resolveZipPluginSource({
           headers: readPluginSourceHeaders(source),
+          ...(desktopEnterpriseConfig
+            ? {
+                resolveHeaders: (target: string) =>
+                  resolveEnterpriseMarketplaceHeaders(
+                    target,
+                    "archive",
+                    input.signal,
+                    input.marketplace,
+                  ),
+              }
+            : {}),
           path: readOptionalZipPluginSourcePath(source),
           sha256: readRequiredZipPluginSourceSha256(source),
           signal: input.signal,
@@ -1513,6 +1615,7 @@ async function resolvePluginSourceRoot(input: {
         throw new UnsupportedPluginSourceError(`url:${sourceType}`);
       }
       return resolveRepositoryPluginSource({
+        marketplaceId: input.marketplace,
         path: typeof source.path === "string" ? source.path : undefined,
         ref: typeof source.ref === "string" ? source.ref : undefined,
         signal: input.signal,
@@ -1522,6 +1625,7 @@ async function resolvePluginSourceRoot(input: {
     }
     if (sourceKind === "git-subdir") {
       return resolveRepositoryPluginSource({
+        marketplaceId: input.marketplace,
         path: readRequiredPluginSourceString(source, "path", "git-subdir path"),
         ref: typeof source.ref === "string" ? source.ref : undefined,
         signal: input.signal,
@@ -1606,13 +1710,20 @@ function readPluginSourceHeaders(
 }
 
 async function resolveGitPluginSource(input: {
+  marketplaceId?: string;
   path?: string;
   ref?: string;
   signal?: AbortSignal;
   sha?: string;
   url: string;
 }): Promise<ResolvedPluginSourceRoot> {
-  const dir = await clonePluginSource(input.url, input.ref, input.sha, input.signal);
+  const dir = await clonePluginSource(
+    input.url,
+    input.ref,
+    input.sha,
+    input.signal,
+    input.marketplaceId,
+  );
   const cleanup = async (): Promise<void> => {
     await rm(dir, { force: true, recursive: true });
   };
@@ -1628,12 +1739,14 @@ async function resolveGitPluginSource(input: {
 }
 
 async function resolveRepositoryPluginSource(input: {
+  marketplaceId?: string;
   path?: string;
   ref?: string;
   signal?: AbortSignal;
   sha?: string;
   url: string;
 }): Promise<ResolvedPluginSourceRoot> {
+  if (desktopEnterpriseConfig) return resolveGitPluginSource(input);
   try {
     return await resolveGitHubArchiveSource({
       path: input.path,
@@ -1654,6 +1767,7 @@ async function clonePluginSource(
   ref: string | undefined,
   sha?: string,
   signal?: AbortSignal,
+  marketplaceId?: string,
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "zcode-plugin-src-"));
   const args = ["clone"];
@@ -1661,8 +1775,8 @@ async function clonePluginSource(
   if (ref) args.push("--branch", ref);
   args.push(url, dir);
   try {
-    await execGitCloneWithRetry(args, dir, signal);
-    if (sha) await execGitCommand(["-C", dir, "checkout", sha], signal);
+    await execGitCloneWithRetry(args, dir, signal, url, marketplaceId);
+    if (sha) await execGitCommand(["-C", dir, "checkout", sha], signal, url, marketplaceId);
     return dir;
   } catch (error) {
     const cleanupError = await cleanupPluginSourceBestEffort(async () => {
@@ -1753,7 +1867,7 @@ function createManifestFromMarketplaceEntry(
 async function loadMarketplaceFromSource(
   source: MarketplaceSource,
   storageRoot: string,
-  options: { persist: boolean; signal?: AbortSignal },
+  options: { marketplaceId?: string; persist: boolean; signal?: AbortSignal },
 ): Promise<LoadMarketplaceResult> {
   throwIfPluginOperationAborted(options.signal);
   switch (source.source) {
@@ -1784,7 +1898,13 @@ async function loadMarketplaceFromSource(
       return { manifest, sourceRoot: source.path };
     }
     case "url": {
-      const parsed = await requestMarketplaceJson(source.url, source.headers, options.signal);
+      const parsed = await requestMarketplaceJson(
+        source.url,
+        source.headers,
+        options.signal,
+        undefined,
+        options.marketplaceId,
+      );
       return { manifest: parseRequiredMarketplaceManifest(parsed) };
     }
     case "github": {
@@ -1793,6 +1913,7 @@ async function loadMarketplaceFromSource(
         source.ref,
         source.sparsePaths,
         options.signal,
+        options.marketplaceId,
       );
       const cleanup = resolved.cleanup;
       try {
@@ -1822,6 +1943,7 @@ async function loadMarketplaceFromSource(
         source.ref,
         source.sparsePaths,
         options.signal,
+        options.marketplaceId,
       );
       const cleanup = resolved.cleanup;
       try {
@@ -1859,11 +1981,12 @@ async function resolveRepositoryMarketplaceSource(
   ref: string | undefined,
   sparsePaths: string[] | undefined,
   signal?: AbortSignal,
+  marketplaceId?: string,
 ): Promise<ResolvedPluginSourceRoot> {
   // sparsePaths 是既有 MarketplaceSource 契约。Archive 需要先下载整仓，
   // 会让原本能 sparse clone 的大仓库因下载上限失败；在 Archive 尚未实现等价投影前，
   // 显式保留系统 Git 的 sparse checkout 路由。
-  if (!sparsePaths?.length) {
+  if (!desktopEnterpriseConfig && !sparsePaths?.length) {
     try {
       return await resolveGitHubArchiveSource({ pin: ref, signal, url });
     } catch (error) {
@@ -1872,7 +1995,7 @@ async function resolveRepositoryMarketplaceSource(
       }
     }
   }
-  const dir = await cloneMarketplaceSource(url, ref, sparsePaths, signal);
+  const dir = await cloneMarketplaceSource(url, ref, sparsePaths, signal, marketplaceId);
   return {
     cleanup: async () => {
       await rm(dir, { force: true, recursive: true });
@@ -1886,6 +2009,7 @@ async function cloneMarketplaceSource(
   ref: string | undefined,
   sparsePaths: string[] | undefined,
   signal?: AbortSignal,
+  marketplaceId?: string,
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "zcode-marketplace-src-"));
   const args = ["clone", "--depth", "1"];
@@ -1893,9 +2017,14 @@ async function cloneMarketplaceSource(
   if (sparsePaths?.length) args.push("--filter=blob:none", "--sparse");
   args.push(url, dir);
   try {
-    await execGitCloneWithRetry(args, dir, signal);
+    await execGitCloneWithRetry(args, dir, signal, url, marketplaceId);
     if (sparsePaths?.length) {
-      await execGitCommand(["-C", dir, "sparse-checkout", "set", ...sparsePaths], signal);
+      await execGitCommand(
+        ["-C", dir, "sparse-checkout", "set", ...sparsePaths],
+        signal,
+        url,
+        marketplaceId,
+      );
     }
     return dir;
   } catch (error) {
@@ -1908,6 +2037,8 @@ async function execGitCloneWithRetry(
   args: string[],
   targetDir: string,
   signal?: AbortSignal,
+  url?: string,
+  marketplaceId?: string,
 ): Promise<void> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= GIT_CLONE_MAX_ATTEMPTS; attempt += 1) {
@@ -1917,7 +2048,7 @@ async function execGitCloneWithRetry(
         await rm(targetDir, { force: true, recursive: true });
         await mkdir(targetDir, { recursive: true });
       }
-      await execGitCommand(args, signal);
+      await execGitCommand(args, signal, url, marketplaceId);
       return;
     } catch (error) {
       lastError = error;
@@ -1932,14 +2063,43 @@ async function execGitCloneWithRetry(
   throw lastError;
 }
 
-async function execGitCommand(args: string[], signal?: AbortSignal): Promise<void> {
+async function execGitCommand(
+  args: string[],
+  signal?: AbortSignal,
+  url?: string,
+  marketplaceId?: string,
+): Promise<void> {
   throwIfPluginOperationAborted(signal);
+  const env = buildMarketplaceGitEnv();
+  if (desktopEnterpriseConfig && url && !directoryExists(url)) {
+    const headers = await resolveEnterpriseMarketplaceHeaders(
+      url,
+      "git",
+      signal,
+      marketplaceId ??
+        desktopEnterpriseConfig.marketplaces?.find((marketplace) => marketplace.url === url)?.id,
+    );
+    const config = [
+      ["http.followRedirects", "false"],
+      ["credential.helper", ""],
+      ...Object.entries(headers ?? {}).map(([name, value]) => [
+        `http.${new URL(url).origin}/.extraHeader`,
+        `${name}: ${value}`,
+      ]),
+    ];
+    env.GIT_CONFIG_COUNT = String(config.length);
+    env.GIT_TERMINAL_PROMPT = "0";
+    for (const [index, [key, value]] of config.entries()) {
+      env[`GIT_CONFIG_KEY_${index}`] = key!;
+      env[`GIT_CONFIG_VALUE_${index}`] = value!;
+    }
+  }
   try {
     // 显式二进制覆盖既支持非标准 Git 安装位置，也让跨进程 E2E 能把 Git 指向不存在的
     // 绝对路径，真实证明 Archive 主链路不依赖开发机上偶然存在的 Git。
     const gitBinary = process.env.ZCODE_GIT_BINARY?.trim() || "git";
     await execFileAsync(gitBinary, args, {
-      env: buildMarketplaceGitEnv(),
+      env,
       killSignal: "SIGTERM",
       maxBuffer: 1024 * 1024 * 10,
       signal,
