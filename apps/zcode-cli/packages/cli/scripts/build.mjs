@@ -1,4 +1,4 @@
-import { chmod, readFile, rm } from "node:fs/promises";
+import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -174,8 +174,11 @@ export const buildCli = async ({
   const cliVersion = await version;
   const desktopEnterprise = desktopAgent ? await loadDesktopEnterpriseAdapter(env) : undefined;
   const expectedEnterpriseDigest = env.ZCODE_DESKTOP_ENTERPRISE_BUILD_DIGEST;
-  if (desktopAgent && expectedEnterpriseDigest !== undefined &&
-      expectedEnterpriseDigest !== (desktopEnterprise?.digest ?? "")) {
+  if (
+    desktopAgent &&
+    expectedEnterpriseDigest !== undefined &&
+    expectedEnterpriseDigest !== (desktopEnterprise?.digest ?? "")
+  ) {
     throw new Error("Enterprise desktop adapter changed during the Agent build");
   }
   const outfile = resolve(cliDirectory, "dist/zcode.cjs");
@@ -185,6 +188,10 @@ export const buildCli = async ({
     root: resolve(rootDirectory, "../.."),
     directory: resolve(cliDirectory, "dist/provider"),
     env,
+    sourceFile: desktopEnterprise
+      ? (desktopEnterprise.providerConfigFile ??
+        resolve(rootDirectory, "../../config/provider/zcode-builtin.enterprise.json"))
+      : undefined,
   });
 
   await build({
@@ -205,7 +212,6 @@ export const buildCli = async ({
     // 平台产物并直接报 "No loader is configured for .node"。运行时仍从依赖包加载，
     // SEA 资源由 build-sea 的 native asset 收集阶段单独处理。
     external: resolveBuildExternal(),
-    ...(desktopEnterprise?.entries.agent ? { inject: [desktopEnterprise.entries.agent] } : {}),
     format: "cjs",
     // 桌面 app 集成只内置 zcode.cjs，旧 desktop-agent 构建复用 CLI 调试产物，
     // 未压缩且会留下指向未随包复制的 sourcemap。桌面 agent 模式压缩 JS，同时保留
@@ -223,7 +229,12 @@ export const buildCli = async ({
     // 远端 SSH 复用已部署的独立 Node v22.16 跑同一份 zcode.cjs。降到 node22 保证这份产物
     // 在两端都不会用到目标运行时不支持的语法/特性。
     target: "node22",
-    alias: resolveBuildAliases({ cliDirectory, rootDirectory }),
+    alias: {
+      ...resolveBuildAliases({ cliDirectory, rootDirectory }),
+      ...(desktopEnterprise?.entries.agent
+        ? { "@zcode/shared/enterprise-agent": desktopEnterprise.entries.agent }
+        : {}),
+    },
   });
 
   if (!sourcemap) {
@@ -231,6 +242,11 @@ export const buildCli = async ({
   }
 
   await chmod(outfile, executableFileMode);
+  await writeFile(
+    resolve(cliDirectory, "dist/desktop-enterprise-digest"),
+    desktopEnterprise?.digest ?? "",
+    "utf8",
+  );
   // zcode.cjs 内联了第三方代码；dist 旁的伴随声明供发行 CLI 与统一分发包（build-zcode）复制。
   await stageThirdPartyNotices(resolve(cliDirectory, "dist"), resolve(rootDirectory, "../.."));
 };
@@ -238,5 +254,8 @@ export const buildCli = async ({
 const entryPath = process.argv[1];
 if (entryPath && import.meta.url === pathToFileURL(entryPath).href) {
   const args = process.argv.slice(2);
-  await buildCli({ ...resolveBuildOptions(args), desktopAgent: args.includes(desktopAgentBuildFlag) });
+  await buildCli({
+    ...resolveBuildOptions(args),
+    desktopAgent: args.includes(desktopAgentBuildFlag),
+  });
 }

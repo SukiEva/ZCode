@@ -27,6 +27,7 @@
         "!.turbo/**",
         "$TURBO_ROOT$/../../config/provider/zcode-builtin.json",
         "$TURBO_ROOT$/../../config/provider/zcode-builtin.test.json",
+        "$TURBO_ROOT$/../../config/provider/zcode-builtin.enterprise.json",
         "$TURBO_ROOT$/../../scripts/builtin-provider-config.mjs",
         "$TURBO_ROOT$/../../scripts/desktop-enterprise-adapter.mjs",
         "$TURBO_ROOT$/../../packages/provider/src/**",

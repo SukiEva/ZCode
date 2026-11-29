@@ -10,7 +10,8 @@
 // 误判成「代码没起作用」。两边共用这一份，dev 与打包不可能再各自漂移。
 import { stageCredentialKeyring } from "../../../scripts/stage-credential-keyring.mjs";
 import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 
 export const AGENT_BUNDLE_SOURCE_RELATIVE = "apps/zcode-cli/packages/cli/dist/zcode.cjs";
 
@@ -59,6 +60,13 @@ export async function stageAgentBundle({ repoRoot, platformKey, log = console.lo
   if (!existsSync(cliBundlePath)) {
     throw new Error(`[stage:agent-bundle] agent bundle 源产物不存在：${cliBundlePath}`);
   }
+  const enterpriseDigest = await readFile(
+    resolve(dirname(cliBundlePath), "desktop-enterprise-digest"),
+    "utf8",
+  ).catch((error) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
   rmSync(glmDir, { recursive: true, force: true });
   mkdirSync(glmDir, { recursive: true });
   copyFileSync(cliBundlePath, stagedBundlePath);
@@ -67,6 +75,7 @@ export async function stageAgentBundle({ repoRoot, platformKey, log = console.lo
     entry: "zcode.cjs",
     platform: platformKey,
     source: AGENT_BUNDLE_SOURCE_RELATIVE,
+    ...(enterpriseDigest ? { enterpriseDigest } : {}),
   };
   writeFileSync(stagedMetaPath, `${JSON.stringify(meta, null, 2)}\n`, "utf8");
   // node-repl-host 暂存（见 STAGED_NODE_REPL_HOST_ENTRIES 注释）：dist 缺失说明调用方

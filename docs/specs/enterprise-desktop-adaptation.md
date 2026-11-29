@@ -21,7 +21,7 @@
 
 ## 构建合同
 
-同一份发行版描述提供发行版 ID、配置版本、公开配置，以及各调用进程需要的企业适配实现。构建阶段解析一次，按目标静态装配。企业构建缺少企业身份适配器、存在重复能力 ID，或已声明启用的功能缺少必需实现时，构建失败。
+同一份发行版描述提供发行版 ID、配置版本、公开配置，以及各调用进程需要的企业适配实现。构建阶段解析一次，按目标静态装配。企业构建缺少企业身份适配器、存在重复能力 ID，或缺少已声明启用功能的进程入口时，构建失败。进程启动时校验适配器提供了该能力所需的方法。
 
 `ZCODE_DESKTOP_ENTERPRISE_ADAPTER` 指定企业包中的 JSON 清单，支持绝对路径或相对仓库根目录的路径。未设置时选择官方构建。清单包含 `id`、`version`、`productName`、`appId`、`protocol`、`entries` 与可选的 `publicConfig`。入口相对清单目录解析，`host` 必填，`main` 和 `agent` 按需提供。入口分别命名导出 `enterpriseHost`、`enterpriseMain`、`enterpriseAgent`。公开配置随桌面产物编译，凭据由适配器在运行时取得。企业清单路径与构建缓存摘要不作为运行时配置。
 
@@ -31,6 +31,17 @@
 | Window Host  | 公开配置、身份、模型凭据、Bot、反馈实现 | 现有 OAuth 服务与凭据记录，任务接纳与业务服务               |
 | Renderer     | 可公开的发行版配置                      | 显示会话状态、公开用户资料与功能入口                        |
 | 内嵌 Agent   | 公开配置中所需部分、市场取件实现        | 现有运行时与插件生命周期。经现有 stdio 链路接收模型请求鉴权 |
+
+从仓库根目录构建，清单依赖由企业包维护。安装包打包前会核对已暂存 Agent 与当前企业清单的摘要。
+
+```sh
+export ZCODE_DESKTOP_ENTERPRISE_ADAPTER=/path/to/enterprise-adapter/zcode-desktop.json
+node scripts/build-desktop-agent-cli.mjs
+pnpm --dir packages/desktop build:no-runtime-assets
+pnpm --dir packages/desktop bundle
+```
+
+Host 实现可用 `@zcode/services/node` 导出的 `EnterpriseHostAdapter` 检查类型。Agent 接口为 `@zcode/adapters` 的 `EnterpriseAgentAdapter`。Main 更新使用[更新接口](./enterprise-desktop-adaptation/updates.md)定义的 `EnterpriseMainAdapter` 类型。清单和入口保存在同一个企业适配包内，构建环境能解析入口使用的依赖即可。
 
 包版本、发行版 ID 和配置摘要是所有产物的构建缓存输入。企业包通过公开契约实现适配。各服务由现有工厂注入实现。随包发布的 Skill、MCP 和视图继续使用既有内置插件清单及加载方式。需要和官方包同机部署时，企业构建选择自己的应用 ID、业务数据目录和登录回调路由。
 

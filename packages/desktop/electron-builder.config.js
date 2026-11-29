@@ -1,6 +1,6 @@
 /* eslint-disable max-lines -- Electron Builder config keeps related packaging hooks together so build order stays explicit. */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -58,12 +58,18 @@ const targetPlatform = getTargetPlatform();
 // 代码和完整供应链保留在显式 opt-in 后，便于未来恢复而不影响当前发布流程。
 const shouldPackageWindowsBrowserImportHelper =
   targetPlatform.os === "win32" && process.env.ZCODE_ENABLE_WINDOWS_BROWSER_IMPORT === "1";
-const builtinProviderConfig = await loadBuiltinProviderConfig();
+const enterpriseAdapter = await loadDesktopEnterpriseAdapter();
+const builtinProviderConfig = await loadBuiltinProviderConfig({
+  sourceFile: enterpriseAdapter
+    ? (enterpriseAdapter.providerConfigFile ??
+      resolve(import.meta.dirname, "../../config/provider/zcode-builtin.enterprise.json"))
+    : undefined,
+});
 const builtinDesktopIdentity = resolveDesktopProductIdentity({
   ...process.env,
   ZCODE_ENV: builtinProviderConfig.environment,
 });
-const enterpriseConfig = (await loadDesktopEnterpriseAdapter())?.publicConfig;
+const enterpriseConfig = enterpriseAdapter?.publicConfig;
 const desktopProductIdentity = enterpriseConfig
   ? {
       ...builtinDesktopIdentity,
@@ -706,6 +712,16 @@ export default {
     `node_modules/node-pty/prebuilds/${targetPlatform.key}/**`,
   ],
   beforePack: async (context) => {
+    const agentMetaPath = resolve(
+      desktopPackageRoot,
+      "bundled-agents",
+      targetPlatform.key,
+      "glm",
+      ".node-bundle-meta.json",
+    );
+    const agentMeta = JSON.parse(await readFile(agentMetaPath, "utf8"));
+    if ((agentMeta.enterpriseDigest ?? "") !== (enterpriseAdapter?.digest ?? ""))
+      throw new Error("Desktop and staged Agent use different enterprise build configurations");
     runTimedSync("beforePack:restoreTargetNodePtyPrebuild", () =>
       restoreTargetNodePtyPrebuild({ desktopPackageRoot, targetPlatform }),
     );
