@@ -3931,6 +3931,7 @@ const enUS: Record<string, string> = {
   "settings.enterprise.unconfigured": "Not configured",
   "settings.enterprise.error": "Couldn’t load or update this setting.",
   "settings.enterprise.empty": "Your enterprise has no configurable settings.",
+  "settings.enterprise.feedback": "Send feedback",
   "settings.systemDescription": "These preferences affect the current window experience.",
   "settings.locale": "Language",
   "settings.localeDescription": "Choose the display language used by the application UI.",

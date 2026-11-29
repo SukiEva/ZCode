@@ -3668,6 +3668,7 @@ const zhCN: Record<string, string> = {
   "settings.enterprise.unconfigured": "未配置",
   "settings.enterprise.error": "无法读取或更新此设置。",
   "settings.enterprise.empty": "当前企业未配置可编辑的设置。",
+  "settings.enterprise.feedback": "反馈问题",
   "settings.systemDescription": "这些设置会影响当前窗口的显示与交互。",
   "settings.locale": "界面语言",
   "settings.localeDescription": "选择应用 UI 的显示语言。",

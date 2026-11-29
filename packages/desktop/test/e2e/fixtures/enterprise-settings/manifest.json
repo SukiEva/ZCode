@@ -6,6 +6,10 @@
   "protocol": "zcode-enterprise-settings-fixture",
   "entries": { "host": "host.mjs" },
   "publicConfig": {
+    "feedback": {
+      "mode": "link",
+      "url": "https://gitlab.example.test/desktop/support/-/work_items/new"
+    },
     "settings": [
       { "id": "download-token", "type": "secret", "label": "Download token" },
       { "id": "team-name", "type": "text", "label": "Team name" }

@@ -6,6 +6,8 @@
 
 运行时设置 `ZCODE_DESKTOP_ENTERPRISE_ADAPTER=packages/desktop/test/e2e/fixtures/enterprise-settings/manifest.json` 和 `E2E_PROVIDER_REPLAY_FIXTURE_PATH`（指向既有 `fixtures/upstream/common.json`），从仓库根目录使用手工审核入口指定该用例。
 
+反馈分支拦截系统浏览器调用，断言打开企业 GitLab 的新建 Issue 地址。运行 `desktop-e2e-20261129163854223-p4604-0ab1652c6a03a230` 在 WebDriver 创建会话时超时，该次运行未执行设置和反馈的界面断言，用例继续保持 pending。使用同一企业构建直接启动隔离 Electron 的本地冒烟通过，覆盖首次登录和跳过引导、保存字段、重新打开分区、隐藏 token、清除 token，以及实际 Main 系统浏览器调用的目标地址。
+
 MR 凭据修复回归：`auth-config/credentials/manual-review/pending/system-credential-owner.test.ts` 增加 800,000
 字符经真实 Main/Host 往返，以及超出 UTF-8 明文边界后的正常读写断言。CLI 凭据回归
 覆盖非法回复终态、迁移文件锁释放、历史空白密钥和无系统库的受管文件密钥。

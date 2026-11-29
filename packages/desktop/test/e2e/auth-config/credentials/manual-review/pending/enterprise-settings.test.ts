@@ -1,5 +1,6 @@
 import { TID_SETTINGS_SECTION_NAV, TID_TASK_SETTINGS_BUTTON, testId } from "@zcode/shared/test-ids";
 import { clickTestIdByDom } from "#e2e/helpers/desktop-app";
+import { skipOccupationOnboardingIfPresent } from "#e2e/helpers/occupation-onboarding";
 
 describe("ENT-SETTINGS-01: 企业字段的桌面保存和秘密投影", () => {
   it("从正式设置入口保存文本和 token，再次打开时只恢复 token 状态", async () => {
@@ -8,6 +9,7 @@ describe("ENT-SETTINGS-01: 企业字段的桌面保存和秘密投影", () => {
     await $('[name="username"]').setValue("e2e-enterprise");
     await $('[name="password"]').setValue("e2e-fixture-password");
     await $('form:has([name="password"]) button[type="submit"]').click();
+    await skipOccupationOnboardingIfPresent();
     await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON, { timeout: 30_000 });
     const enterpriseSection = testId(TID_SETTINGS_SECTION_NAV, "enterprise");
     await clickTestIdByDom(enterpriseSection);
@@ -33,5 +35,20 @@ describe("ENT-SETTINGS-01: 企业字段的桌面保存和秘密投影", () => {
     await browser.waitUntil(
       async () => (await tokenRow.getAttribute("data-configured")) === "false",
     );
+
+    const openExternal = await browser.electron.mock("shell", "openExternal");
+    await openExternal.mockResolvedValue(undefined);
+    try {
+      await clickTestIdByDom("enterprise-settings-feedback");
+      await browser.waitUntil(async () => {
+        await openExternal.update();
+        return openExternal.mock.calls.length > 0;
+      });
+      expect(openExternal.mock.calls[0]?.[0]).toBe(
+        "https://gitlab.example.test/desktop/support/-/work_items/new",
+      );
+    } finally {
+      await browser.electron.restoreAllMocks();
+    }
   });
 });

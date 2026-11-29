@@ -3460,7 +3460,17 @@ export function createLocalServices(options: {
       IFeedbackService,
       createFeedbackService({
         ...options?.feedback,
-        ...(options.enterprise ? { enterprise: { backend: options.enterprise.feedback } } : {}),
+        ...(options.enterprise
+          ? {
+              enterprise: {
+                // 链接模式由浏览器处理。仅隐藏界面会让直接 RPC 继续使用已提供的工单后端。
+                backend:
+                  desktopEnterpriseConfig?.feedback?.mode === "embedded"
+                    ? options.enterprise.feedback
+                    : undefined,
+              },
+            }
+          : {}),
         apiClient,
         credentialService,
         oauthService,

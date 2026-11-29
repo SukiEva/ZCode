@@ -31,6 +31,7 @@ import type {
 import {
   BUILTIN_MODEL_PROVIDER_IDS,
   desktopEnterpriseConfig,
+  isDesktopFeedbackAvailable,
   isLocale,
   resolveDesktopEnterpriseLink,
 } from "@zcode/shared";
@@ -419,14 +420,27 @@ function EnterpriseSettingRow({ field }: { field: DesktopEnterpriseSetting }) {
 }
 
 function EnterpriseSettingsSection() {
-  const { intl } = useZCodeIntl();
+  const { intl, locale } = useZCodeIntl();
+  const platform = usePlatform();
   const fields = desktopEnterpriseConfig?.settings ?? [];
+  const hasFeedbackLink =
+    desktopEnterpriseConfig?.feedback?.mode === "link" && isDesktopFeedbackAvailable(locale);
   return (
     <section className="space-y-4">
       {fields.map((field) => (
         <EnterpriseSettingRow key={field.id} field={field} />
       ))}
-      {!fields.length && (
+      {hasFeedbackLink && (
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="enterprise-settings-feedback"
+          onClick={() => void platform.openFeedback()}
+        >
+          {intl.formatMessage({ id: "settings.enterprise.feedback" })}
+        </Button>
+      )}
+      {!fields.length && !hasFeedbackLink && (
         <p className="text-ui-base text-foreground-subtle">
           {intl.formatMessage({ id: "settings.enterprise.empty" })}
         </p>
