@@ -6,6 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import {
   desktopEnterpriseConfig,
   isDesktopFeedbackAvailable,
+  resolveDesktopEnterpriseLink,
   resolveWorkspaceKey,
   type GitChangeSourceId,
   type WorkspacePurpose,
@@ -758,6 +759,9 @@ export function App({
   const handleOpenCommunity = useCallback(() => platform.openCommunity(), [platform]);
   const documentationUrl = resolveProductDocumentationUrl(locale);
   const feedbackAvailable = isDesktopFeedbackAvailable(locale);
+  const communityAvailable = desktopEnterpriseConfig
+    ? Boolean(resolveDesktopEnterpriseLink(desktopEnterpriseConfig.community, locale))
+    : canOpenCommunityFromQuickPick;
   const handleOpenProductDocs = useCallback(() => {
     if (documentationUrl) platform.openExternal(documentationUrl);
   }, [documentationUrl, platform]);
@@ -1085,6 +1089,7 @@ export function App({
   });
 
   useEffect(() => {
+    if (desktopEnterpriseConfig) return;
     let disposed = false;
 
     void platform.canOpenCommunity(locale).then(
@@ -1111,7 +1116,7 @@ export function App({
         supportsTerminal: !isOfficeMode,
         supportsReview: !isOfficeMode,
         allowOpenWorkspace,
-        canOpenCommunity: canOpenCommunityFromQuickPick,
+        canOpenCommunity: communityAvailable,
         isSidebarVisible,
         supportsEmbeddedBrowser,
         // quick pick 命令只关心登录态布尔值。
@@ -1162,13 +1167,12 @@ export function App({
       handleOpenExtensionLogs,
       allowOpenWorkspace,
       isOfficeMode,
-      canOpenCommunityFromQuickPick,
+      communityAvailable,
       documentationUrl,
       feedbackAvailable,
       handleOpenCommunity,
       handleOpenFeedback,
       handleOpenProductDocs,
-      handleOpenSettingsSection,
       handleSwitchTheme,
       handleOpenBrowserTab,
       handleOpenGitIfWritable,

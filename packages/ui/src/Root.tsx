@@ -177,14 +177,20 @@ export function Root(props: RootProps) {
               <TabStoreProvider>
                 <ProjectDirectoryProvider isDesktop={props.isDesktop}>
                   <DiffsWorkerPoolProvider>
-                    <WebRemoteControlFeatureProvider enabled={props.webRemoteControlFeatureEnabled}>
+                    <WebRemoteControlFeatureProvider
+                      enabled={!desktopEnterpriseConfig && props.webRemoteControlFeatureEnabled}
+                    >
                       <AssistantCodeCommentFeatureProvider
                         enabled={props.assistantCodeCommentCardsEnabled}
                       >
                         <CodingPlanUpgradeDialogProvider>
-                          <RewardsProvider desktop={props.isDesktop === true}>
+                          <RewardsProvider
+                            desktop={!desktopEnterpriseConfig && props.isDesktop === true}
+                          >
                             <RequestSecurityHost />
-                            <MarketingTouchProvider desktop={props.isDesktop === true}>
+                            <MarketingTouchProvider
+                              desktop={!desktopEnterpriseConfig && props.isDesktop === true}
+                            >
                               <RemoteConnectionProgressProvider>
                                 <DataSyncDialogProvider>
                                   <RootInner {...props} />
@@ -1033,7 +1039,7 @@ function RootInner({
       inputReady: Date.now(), // T6
       sessionId: `launch-${timings.marks.createdAt}`,
     });
-  }, [isStartupRenderBlocked, welcomeScreenOpenReason]);
+  }, [isStartupRenderBlocked, loginVisible]);
 
   useRootPlatformEffects({
     clientMode: isWebRemoteControlRoot ? "web-remote-replayable" : "desktop-continuous",

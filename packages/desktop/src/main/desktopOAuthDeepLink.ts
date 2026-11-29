@@ -294,6 +294,7 @@ export function handleDeepLink(
   }
 
   if (isPaymentCallbackUrl(parsedUrl)) {
+    if (desktopEnterpriseConfig) return false;
     const targetWindow = options.resolveApplicationWindow
       ? options.resolveApplicationWindow()
       : (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null);
@@ -317,6 +318,7 @@ export function handleDeepLink(
   }
 
   if (isShareImportUrl(parsedUrl)) {
+    if (desktopEnterpriseConfig) return false;
     const shareCode = extractShareImportCode(parsedUrl);
     if (!shareCode) {
       logger.warn("[deep-link] share import code 无效，已忽略", {

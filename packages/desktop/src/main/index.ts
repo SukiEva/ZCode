@@ -666,11 +666,10 @@ const settingsFile = join(
   "v2",
   "setting.json",
 );
-const enterpriseUpdate =
-  desktopEnterpriseConfig?.updates
-    ? (enterpriseMain as EnterpriseMainAdapter | undefined)?.update
-    : undefined;
-if (desktopEnterpriseConfig?.updates && !enterpriseUpdate)
+const enterpriseUpdate = desktopEnterpriseConfig?.updates
+  ? (enterpriseMain as EnterpriseMainAdapter | undefined)?.update
+  : undefined;
+if (desktopEnterpriseConfig?.updates && typeof enterpriseUpdate?.check !== "function")
   throw new Error("Enterprise desktop adapter has no update provider");
 let activeAppShutdownPolicy = resolveAppShutdownPolicy("normal", process.platform);
 let activeAppShutdownKind: AppShutdownKind | null = null;
@@ -993,13 +992,15 @@ const readHelpConfig = createDesktopHelpConfigReader({
 });
 // 同一个 /api/v1/client/configs fetcher 供两个灰度 rollout 共用（请求参数与鉴权完全一致，
 // 各自独立缓存/去重，服务端按 data.configs.<key> 区分功能）。
-const electronClientConfigsFetcher = createElectronDesktopContextPromptConfigFetcher({
-  resolveZcodeJwtToken: () => autoUpdateCredentialService.load("zcodejwttoken"),
-  appVersion: ZCODE_VERSION || app.getVersion(),
-  deviceMid,
-  getClientLanguage: () => currentApplicationLocale,
-  resolveEndpointOrigin: resolveCurrentZCodeEndpointOrigin,
-});
+const electronClientConfigsFetcher = desktopEnterpriseConfig
+  ? async () => ({ code: 0, data: { configs: {} } })
+  : createElectronDesktopContextPromptConfigFetcher({
+      resolveZcodeJwtToken: () => autoUpdateCredentialService.load("zcodejwttoken"),
+      appVersion: ZCODE_VERSION || app.getVersion(),
+      deviceMid,
+      getClientLanguage: () => currentApplicationLocale,
+      resolveEndpointOrigin: resolveCurrentZCodeEndpointOrigin,
+    });
 desktopContextPromptRollout = createDesktopContextPromptRollout({
   fetchConfig: electronClientConfigsFetcher,
   logger,

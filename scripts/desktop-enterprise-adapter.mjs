@@ -176,6 +176,14 @@ export async function loadDesktopEnterpriseAdapter(
             },
           }
         : {}),
+      ...(publicConfig.remoteRuntimeReleaseRoot === undefined
+        ? {}
+        : {
+            remoteRuntimeReleaseRoot: readLinkUrl(
+              publicConfig.remoteRuntimeReleaseRoot,
+              "publicConfig.remoteRuntimeReleaseRoot",
+            ),
+          }),
       ...(publicConfig.marketplaces === undefined
         ? {}
         : { marketplaces: readMarketplaces(publicConfig.marketplaces) }),

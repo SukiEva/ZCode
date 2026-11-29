@@ -1501,7 +1501,11 @@ export function createLocalServices(options: {
       | null;
   } = { current: null };
   const apiClient = createNodeApiClient({
-    fetchImpl: hostApiNetworkTransport.fetch,
+    fetchImpl: options.enterprise
+      ? async () => {
+          throw new Error("enterprise.official_service_unavailable");
+        }
+      : hostApiNetworkTransport.fetch,
     resolveAssociatedCredentialRefresh: async (input, headers) => {
       const material = await resolveAssociatedOAuthCredentialRequest({
         input,
@@ -1679,27 +1683,29 @@ export function createLocalServices(options: {
   const clientConfigPlatform = resolveClientConfigPlatform();
   const providerConfigRuntime = createProviderConfigRuntime({
     zcodeBuiltinFilePath: options.zcodeBuiltinProviderConfigFilePath,
-    zcodeBuiltinEnvironment: {
-      environmentConfigRoot: resolveAppConfigDir(),
-      platform: clientConfigPlatform,
-      appVersion: ZCODE_VERSION,
-      resolveEndpointOrigin: resolveCurrentZCodeEndpointOrigin,
-      onRefreshResult: (event) => {
-        if (event.result === "updated")
-          providerConfigLog.info(undefined, "ZCode Built-in CDN 配置已更新", event);
-        else providerConfigLog.debug(undefined, "ZCode Built-in 刷新检查", event);
-      },
-      fetchRelease: (endpointOrigin, signal, { reuseUrl }) =>
-        fetchZCodeBuiltinRemoteRelease({
-          apiClient,
-          resolveZcodeJwtToken: () => credentialService.load("zcodejwttoken"),
-          endpointOrigin,
-          signal,
-          appVersion: ZCODE_VERSION,
+    zcodeBuiltinEnvironment: options.enterprise
+      ? undefined
+      : {
+          environmentConfigRoot: resolveAppConfigDir(),
           platform: clientConfigPlatform,
-          reuseUrl,
-        }),
-    },
+          appVersion: ZCODE_VERSION,
+          resolveEndpointOrigin: resolveCurrentZCodeEndpointOrigin,
+          onRefreshResult: (event) => {
+            if (event.result === "updated")
+              providerConfigLog.info(undefined, "ZCode Built-in CDN 配置已更新", event);
+            else providerConfigLog.debug(undefined, "ZCode Built-in 刷新检查", event);
+          },
+          fetchRelease: (endpointOrigin, signal, { reuseUrl }) =>
+            fetchZCodeBuiltinRemoteRelease({
+              apiClient,
+              resolveZcodeJwtToken: () => credentialService.load("zcodejwttoken"),
+              endpointOrigin,
+              signal,
+              appVersion: ZCODE_VERSION,
+              platform: clientConfigPlatform,
+              reuseUrl,
+            }),
+        },
     onZCodeBuiltinRefreshError: (error) => {
       providerConfigLog.warn(undefined, "ZCode Built-in Config 远端刷新失败", { error });
     },
@@ -3167,15 +3173,17 @@ export function createLocalServices(options: {
     .register(ICodingPlanSubscriptionService, codingPlanSubscriptionService)
     .register(
       IClientConfigService,
-      createClientConfigService({
-        apiClient,
-        resolveZcodeJwtToken: () => credentialService.load("zcodejwttoken"),
-        resolveRequestContext: async () => ({
-          endpointOrigin: await resolveCurrentZCodeEndpointOrigin(),
-          appVersion: ZCODE_VERSION,
-          platform: `${process.platform}-${process.arch}`,
-        }),
-      }),
+      options.enterprise
+        ? { getSnapshot: async () => ({}) }
+        : createClientConfigService({
+            apiClient,
+            resolveZcodeJwtToken: () => credentialService.load("zcodejwttoken"),
+            resolveRequestContext: async () => ({
+              endpointOrigin: await resolveCurrentZCodeEndpointOrigin(),
+              appVersion: ZCODE_VERSION,
+              platform: `${process.platform}-${process.arch}`,
+            }),
+          }),
     )
     .register(IClientScenesService, createClientScenesService({ apiClient }))
     .register(

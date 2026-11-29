@@ -27,6 +27,7 @@ import {
   User,
 } from "lucide-react";
 import { isSettingsSectionEnabled, type SettingsSectionId } from "@/lib/settingsNavigation.js";
+import { desktopEnterpriseConfig } from "@zcode/shared";
 import type { Theme } from "@/useTheme.js";
 
 export const THEME_MODES: Array<{
@@ -241,6 +242,7 @@ export function createSettingsPageConfig({
   const showComputerUse = isDesktop || isMacDesktop || isWindowsDesktop;
   const settingsSections = BASE_SETTINGS_SECTIONS.filter((section) => {
     if (section.id === "computerUse" && !showComputerUse) return false;
+    if (desktopEnterpriseConfig && !isSettingsSectionAvailable(section.id, isDesktop)) return false;
     return isSettingsSectionEnabled(section.id);
   });
   const settingsSectionGroups = BASE_SETTINGS_SECTION_GROUPS.map((group) => ({
@@ -281,5 +283,7 @@ export function isSettingsSectionAvailable(
   section: SettingsSectionId,
   isDesktop: boolean,
 ): boolean {
+  if (desktopEnterpriseConfig && (section === "shares" || section === "remoteDevices"))
+    return false;
   return isDesktop || !DESKTOP_ONLY_SETTINGS_SECTIONS.has(section);
 }

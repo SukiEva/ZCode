@@ -20,7 +20,7 @@ import {
   marketingSettingsSections,
   waitForMarketingCapability,
 } from "@/lib/marketingNavigation.js";
-import { BUILTIN_MODEL_PROVIDER_IDS, toZhOrEnLocale, ZCODE_ENV } from "@zcode/shared";
+import { BUILTIN_MODEL_PROVIDER_IDS, desktopEnterpriseConfig, toZhOrEnLocale, ZCODE_ENV } from "@zcode/shared";
 import { useServices } from "@/hooks/useServices.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
@@ -67,7 +67,7 @@ export function MarketingTouchProvider({
   const workspacePath = useTabStore((state) => state.activeWorkspacePath);
   const workspaceIdentity = useTabStore((state) => state.activeWorkspaceIdentity);
   const { upgradeTargetProviderId } = useWorkspaceSidebarFooterUsageSummaryState({
-    enabled: true,
+    enabled: !desktopEnterpriseConfig,
     workspacePath: workspacePath ?? undefined,
     workspaceIdentity: workspaceIdentity ?? undefined,
   });

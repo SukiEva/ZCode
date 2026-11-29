@@ -20,7 +20,9 @@ const { loadDesktopEnterpriseAdapter, createDesktopEnterpriseDefines } = await i
 const desktopEnterpriseAdapter = await loadDesktopEnterpriseAdapter();
 // 构建期可选能力（ARMS、事件上报、自动更新），见 docs/desktop/build-time-optional-capabilities.md
 const buildTimeConfigDefines = createBuildTimeConfigDefines(
-  await resolveBuildTimeConfig(process.env),
+  desktopEnterpriseAdapter
+    ? { armsRumEndpoint: "", telemetryReportEndpoint: "", autoUpdateEnabled: false }
+    : await resolveBuildTimeConfig(process.env),
 );
 
 const buildMetadata = getBuildMetadata();
@@ -228,7 +230,7 @@ function createMainDefines() {
     // 正式安装包无法继承 GitLab Runner 或开发终端环境。这里只把 CI 提供的低权限写入配置
     // 编译进 Desktop Main，再由既有 Main -> Host -> Agent 安全边界定向传递。
     __ZCODE_PACKAGED_AGENT_TELEMETRY_ENV__: JSON.stringify(
-      resolveBuildPackagedAgentTelemetryEnv(process.env),
+      desktopEnterpriseAdapter ? {} : resolveBuildPackagedAgentTelemetryEnv(process.env),
     ),
   };
 }
@@ -301,7 +303,8 @@ export default defineConfig([
       applyDesktopTsupEsbuildSecurityOptions(options);
       options.chunkNames = "main/chunk-[hash]";
       const enterpriseEntry = desktopEnterpriseAdapter?.entries.main;
-      if (enterpriseEntry) options.inject = [...(options.inject ?? []), enterpriseEntry];
+      if (enterpriseEntry)
+        options.alias = { ...options.alias, "@zcode/shared/enterprise-main": enterpriseEntry };
     },
     onSuccess: createDevReadyMarkerHook("main"),
     ...desktopTsupBundleSecurityOptions,
@@ -389,7 +392,8 @@ export default defineConfig([
       applyDesktopTsupEsbuildSecurityOptions(options);
       options.chunkNames = "host/chunk-[hash]";
       const enterpriseEntry = desktopEnterpriseAdapter?.entries.host;
-      if (enterpriseEntry) options.inject = [...(options.inject ?? []), enterpriseEntry];
+      if (enterpriseEntry)
+        options.alias = { ...options.alias, "@zcode/shared/enterprise-host": enterpriseEntry };
     },
     onSuccess: createDevReadyMarkerHook("host"),
     ...desktopTsupBundleSecurityOptions,

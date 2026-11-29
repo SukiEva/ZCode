@@ -4097,7 +4097,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           const identity = enterprise?.identity;
           if (
             !identity ||
-            !identity.meta.enabled ||
+            !identity.meta?.enabled ||
             identity.meta.id !== identity.providerId ||
             isBuiltinOAuthProvider(identity.providerId) ||
             !identity.meta.loginMethods?.length ||
@@ -4106,15 +4106,33 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           ) {
             throw new Error("Enterprise desktop adapter has an invalid identity provider");
           }
-          if (desktopEnterpriseConfig.feedback?.mode === "embedded" && !enterprise?.feedback)
-            throw new Error("Enterprise desktop adapter has no embedded feedback backend");
+          if (desktopEnterpriseConfig.feedback?.mode === "embedded") {
+            const backend = enterprise?.feedback;
+            if (
+              [
+                backend?.create,
+                backend?.list,
+                backend?.get,
+                backend?.comment,
+                backend?.uploadFile,
+              ].some((operation) => typeof operation !== "function")
+            )
+              throw new Error("Enterprise desktop adapter has no embedded feedback backend");
+          }
           if (
             Object.keys(desktopEnterpriseConfig.modelProviders ?? {}).length &&
-            !enterprise?.modelProvider
+            typeof enterprise?.modelProvider?.resolveRequestAuth !== "function"
           )
             throw new Error("Enterprise desktop adapter has no model authentication provider");
-          if (desktopEnterpriseConfig.botChannel && !enterprise?.botChannel)
-            throw new Error("Enterprise desktop adapter has no Bot channel");
+          if (desktopEnterpriseConfig.botChannel) {
+            const channel = enterprise?.botChannel;
+            if (
+              [channel?.test, channel?.connect, channel?.send].some(
+                (operation) => typeof operation !== "function",
+              )
+            )
+              throw new Error("Enterprise desktop adapter has no Bot channel");
+          }
         }
         const services = await initializeHostApiNetworkTransportOwner({
           transport: hostApiNetworkTransport,

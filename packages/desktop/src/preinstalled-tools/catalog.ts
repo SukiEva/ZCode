@@ -4,6 +4,7 @@ import {
   type PreinstalledToolConfiguration,
 } from "@zcode/shared/preinstalled-tools";
 import preinstalledToolCatalog from "@desktop/preinstalled-tools/catalog.json" with { type: "json" };
+import { desktopEnterpriseConfig } from "@zcode/shared";
 
 declare const __ZCODE_PREINSTALL_TEST_BUILD__: boolean;
 
@@ -12,6 +13,10 @@ const PREINSTALLED_TOOLS_CDN_BASE_URL_ENV = "ZCODE_PREINSTALLED_TOOLS_CDN_BASE_U
 
 /** 设置了覆盖变量就按书写顺序使用候选；默认仅使用已经部署资源的官方 CDN。 */
 function resolvePreinstalledToolsCdnBaseUrls(): string[] {
+  if (desktopEnterpriseConfig)
+    return desktopEnterpriseConfig.preinstalledToolsBaseUrl
+      ? [desktopEnterpriseConfig.preinstalledToolsBaseUrl]
+      : [];
   const override = process.env[PREINSTALLED_TOOLS_CDN_BASE_URL_ENV]
     ?.split(",")
     .map((value) => value.trim())
@@ -29,6 +34,7 @@ function resolvePreinstalledToolsCdnBaseUrls(): string[] {
 export async function loadPreinstalledToolsCatalog(logger: {
   error(...args: unknown[]): void;
 }): Promise<PreinstalledToolConfiguration[] | null> {
+  if (desktopEnterpriseConfig && !desktopEnterpriseConfig.preinstalledToolsBaseUrl) return null;
   try {
     const catalog: unknown =
       __ZCODE_PREINSTALL_TEST_BUILD__ && process.env.ZCODE_E2E_PREINSTALLED_TOOLS_CATALOG

@@ -1,4 +1,4 @@
-import { ZCODE_VERSION, type ZCodeEnv } from "@zcode/shared";
+import { desktopEnterpriseConfig, ZCODE_VERSION, type ZCodeEnv } from "@zcode/shared";
 
 declare const __ZCODE_REMOTE_CDN_RELEASE_ROOTS__: readonly string[] | undefined;
 
@@ -44,6 +44,13 @@ export function shouldPreferDomesticRemoteCdn(
 }
 
 export function resolveRemoteCdnBaseUrls(options: ResolveRemoteCdnOptions = {}): string[] {
+  if (desktopEnterpriseConfig) {
+    const releaseRoot = desktopEnterpriseConfig.remoteRuntimeReleaseRoot;
+    return releaseRoot
+      ? [`${normalizeBaseUrl(releaseRoot)}/${options.version ?? ZCODE_VERSION}`]
+      : [];
+  }
+
   const overrideBaseUrl = options.overrideBaseUrl?.trim();
   if (overrideBaseUrl) {
     return [normalizeBaseUrl(overrideBaseUrl)];

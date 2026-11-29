@@ -1,5 +1,6 @@
 import { ComposerStatusRow } from "@/v4/ConversationStatusPanel.js";
 import type { SessionLifecycleSnapshot } from "@zcode/shared";
+import { desktopEnterpriseConfig } from "@zcode/shared";
 import {
   WorkspaceHookPendingIndicator,
   WorkspaceMcpPendingIndicator,
@@ -775,7 +776,7 @@ function ConversationComposerImpl({
   const voiceInput = useComposerVoiceInput({
     inputApiRef,
     sessionId,
-    enabled: !isWebRemoteControl,
+    enabled: !isWebRemoteControl && !desktopEnterpriseConfig,
     blocked: voiceInputBlocked,
   });
   const settleVoiceInput = voiceInput.settle;

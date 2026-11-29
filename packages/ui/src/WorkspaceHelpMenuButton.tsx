@@ -30,7 +30,7 @@ import {
 import { cn } from "@/components/lib/utils.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useFeedbackStore } from "@/feedback/feedbackStore.js";
-import { desktopEnterpriseConfig } from "@zcode/shared";
+import { desktopEnterpriseConfig, resolveDesktopEnterpriseLink } from "@zcode/shared";
 import { useDesktopUpdateMenu } from "@/hooks/useDesktopUpdateMenu.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useVulnerabilityReportUrl } from "@/hooks/useVulnerabilityReportUrl.js";
@@ -70,6 +70,9 @@ export function WorkspaceHelpMenuButton({
   const handleOpenCommunity = () => {
     void platform.openCommunity();
   };
+  const showCommunity =
+    !desktopEnterpriseConfig ||
+    Boolean(resolveDesktopEnterpriseLink(desktopEnterpriseConfig.community, locale));
   const handleOpenResourceManager = () => {
     void platform.executeDesktopCommand(DesktopCommandIds.OpenResourceManager);
   };
@@ -123,10 +126,12 @@ export function WorkspaceHelpMenuButton({
               {intl.formatMessage({ id: "workspaceHeader.help.docs" })}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onSelect={handleOpenCommunity}>
-            <UsersIcon className="size-4" />
-            {intl.formatMessage({ id: "workspaceHeader.help.community" })}
-          </DropdownMenuItem>
+          {showCommunity && (
+            <DropdownMenuItem onSelect={handleOpenCommunity}>
+              <UsersIcon className="size-4" />
+              {intl.formatMessage({ id: "workspaceHeader.help.community" })}
+            </DropdownMenuItem>
+          )}
           {helpMenuActions.openIssueReport && (
             <DropdownMenuItem onSelect={helpMenuActions.openIssueReport}>
               <MessageSquareIcon className="size-4" />

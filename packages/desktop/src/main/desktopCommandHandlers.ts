@@ -332,6 +332,9 @@ export async function resolveCommunityUrl(options: {
     warn: (...args: unknown[]) => void;
   };
 }): Promise<string | undefined> {
+  if (desktopEnterpriseConfig) {
+    return resolveDesktopEnterpriseLink(desktopEnterpriseConfig.community, options.locale);
+  }
   let remoteConfig: unknown;
   try {
     remoteConfig = await fetchRemoteAppConfig(options.fetchRemoteConfig);
@@ -689,6 +692,7 @@ export async function executeDesktopCommand(options: {
       await showAboutDialog(targetWindow ?? undefined, options.currentApplicationLocale);
       return;
     case DesktopCommandIds.OpenChangelog:
+      if (desktopEnterpriseConfig) return;
       await openChangelog(
         options.currentApplicationLocale,
         await resolveCurrentZCodeEndpointOrigin({

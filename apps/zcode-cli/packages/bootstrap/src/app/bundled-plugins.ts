@@ -9,7 +9,7 @@ import {
   type Logger,
   type PluginLoadOutcome,
 } from "@zcode/contracts";
-import { ZCODE_CUA_OFFICIAL_PLUGIN_ID } from "@zcode/shared";
+import { ZCODE_CUA_OFFICIAL_PLUGIN_ID, desktopEnterpriseConfig } from "@zcode/shared";
 import {
   createOfficialPluginCacheRetryBudget,
   collectOfficialPluginSourceFiles,
@@ -37,6 +37,7 @@ import {
 } from "./official-plugin-seed-lock.js";
 
 const SEA_PLUGIN_ASSET_PREFIX = "zcode-official-plugins/";
+const hostedEnterpriseDisabledPlugins = new Set(["image-search", "zcode-site"]);
 const SEA_PLUGIN_MANIFEST_ASSET_KEY = `${SEA_PLUGIN_ASSET_PREFIX}manifest.json`;
 const SEED_MARKER_FILE = ".zcode-plugin-seed.json";
 const SEED_LOCK_TOTAL_BUDGET_MS = 15_000;
@@ -499,6 +500,7 @@ function resolveSeaSeedSource(): OfficialPluginSeedSource | undefined {
   const manifest = readSeaManifest(sea);
   if (!manifest) return undefined;
   const plugins = OFFICIAL_PLUGIN_DEFINITIONS.flatMap((definition) => {
+    if (desktopEnterpriseConfig && hostedEnterpriseDisabledPlugins.has(definition.name)) return [];
     const plugin = manifest.plugins.find(
       (item) =>
         item.marketplace === OFFICIAL_PLUGIN_MARKETPLACE &&
@@ -528,6 +530,7 @@ async function resolveFilesystemSeedSource(
 ): Promise<OfficialPluginSeedSource | undefined> {
   const plugins: OfficialPluginSeedPluginSource[] = [];
   for (const definition of OFFICIAL_PLUGIN_DEFINITIONS) {
+    if (desktopEnterpriseConfig && hostedEnterpriseDisabledPlugins.has(definition.name)) continue;
     signal.throwIfAborted();
     const rootPath = await resolveFilesystemPluginRoot(definition, signal);
     if (!rootPath) continue;

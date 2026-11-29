@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { ICodingPlanSubscriptionService, IZCodeAgentService } from "@zcode/services";
 import type { DynamicWorkflowMode } from "@zcode/shared";
+import { desktopEnterpriseConfig } from "@zcode/shared";
 import { logger } from "@/logger.js";
 import {
   useDynamicWorkflowAvailabilityStore,
@@ -29,7 +30,7 @@ export function useDynamicWorkflowAvailabilityLoader(
 ): void {
   const ensureLoaded = useDynamicWorkflowAvailabilityStore((state) => state.ensureLoaded);
   useEffect(() => {
-    void ensureLoaded(service);
+    if (!desktopEnterpriseConfig) void ensureLoaded(service);
   }, [ensureLoaded, service]);
 }
 

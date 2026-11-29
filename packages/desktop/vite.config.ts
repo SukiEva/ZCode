@@ -20,7 +20,9 @@ const { loadDesktopEnterpriseAdapter, createDesktopEnterpriseDefines } = await i
 );
 const desktopEnterpriseAdapter = await loadDesktopEnterpriseAdapter();
 const buildTimeConfigDefines = createBuildTimeConfigDefines(
-  await resolveBuildTimeConfig(process.env),
+  desktopEnterpriseAdapter
+    ? { armsRumEndpoint: "", telemetryReportEndpoint: "", autoUpdateEnabled: false }
+    : await resolveBuildTimeConfig(process.env),
 );
 
 const buildMetadata = getBuildMetadata();
