@@ -18,6 +18,7 @@ export async function buildSourceServerReleaseDownloadCommand(options: {
   return buildRemoteArtifactDownloadCommand({
     tool: tools.download,
     urls: options.release.urls,
+    disallowRedirects: options.release.disallowRemoteRedirects,
     outputPath: options.remoteArchive,
     progressLabel: `Source Server ${options.release.target}`,
     totalBytes: options.release.sizeBytes,

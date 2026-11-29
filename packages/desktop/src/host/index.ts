@@ -1869,7 +1869,8 @@ function resolveHostClientLanguage(): Locale | undefined {
  */
 let replyLanguage: string | null = null;
 let activeHostApiNetworkTransport: HostApiNetworkTransport | null = null;
-let activeEnterpriseRuntime: SourceServerReleaseResolveOptions["enterpriseRuntime"];
+let activeEnterpriseRuntime: SourceServerReleaseResolveOptions["enterpriseRuntime"] =
+  desktopEnterpriseConfig ? "disabled" : undefined;
 let sourceServerDirectory: SourceServerDirectory | null = null;
 let sourceServerConnectionManager: SourceServerConnectionManager | null = null;
 let sourceServerManagementService: SourceServerManagementService | null = null;
@@ -4149,15 +4150,21 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
               onEnterpriseSettingsReady: (read) => {
                 const auth = desktopEnterpriseConfig?.remoteRuntimeAuth;
                 const releaseRoot = desktopEnterpriseConfig?.remoteRuntimeReleaseRoot;
-                if (!auth || !releaseRoot) return;
+                if (!releaseRoot) return;
                 activeEnterpriseRuntime = {
                   releaseRoot,
-                  origins: auth.origins ?? [],
-                  header: auth.header,
-                  readToken: () => read(auth.tokenSettingId),
-                  resolveRequestAuth: enterprise?.remoteRuntime?.resolveRequestAuth.bind(
-                    enterprise.remoteRuntime,
-                  ),
+                  ...(auth
+                    ? {
+                        auth: {
+                          origins: auth.origins ?? [],
+                          header: auth.header,
+                          readToken: () => read(auth.tokenSettingId),
+                          resolveRequestAuth: enterprise?.remoteRuntime?.resolveRequestAuth.bind(
+                            enterprise.remoteRuntime,
+                          ),
+                        },
+                      }
+                    : {}),
                 };
               },
               // 固定目录与发布目标无关；准备完成后，既有会话下一条命令即可找到入口。

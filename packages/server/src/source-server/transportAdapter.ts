@@ -60,6 +60,7 @@ export interface ServerReleaseAsset {
   sha256: string;
   sizeBytes: number;
   urls: string[];
+  disallowRemoteRedirects?: boolean;
 }
 
 export interface TransportContext {

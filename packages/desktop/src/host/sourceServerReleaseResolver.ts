@@ -40,8 +40,12 @@ export interface SourceServerReleaseResolveOptions extends Pick<
   "signal" | "onLog"
 > {
   metadataOnly?: boolean;
-  enterpriseRuntime?: {
-    releaseRoot: string;
+  enterpriseRuntime?: EnterpriseRuntime | "disabled";
+}
+
+interface EnterpriseRuntime {
+  releaseRoot: string;
+  auth?: {
     origins: readonly string[];
     header?: string;
     readToken(): Promise<string | null>;
@@ -51,21 +55,30 @@ export interface SourceServerReleaseResolveOptions extends Pick<
   };
 }
 
-type EnterpriseRuntime = NonNullable<SourceServerReleaseResolveOptions["enterpriseRuntime"]>;
-
 class EnterpriseRuntimeDownloadError extends Error {}
 
-function verifyEnterpriseRuntimeUrl(input: string, policy: EnterpriseRuntime, base?: string): URL {
+function parseEnterpriseRuntimeUrl(
+  input: string,
+  policy: EnterpriseRuntime,
+  base?: string,
+): URL | null {
   const url = URL.parse(input, base);
   if (
     !url ||
-    url.protocol !== "https:" ||
+    (url.protocol !== "https:" && (url.protocol !== "http:" || policy.auth)) ||
     url.username ||
     url.password ||
     url.hash ||
-    (url.origin !== new URL(policy.releaseRoot).origin && !policy.origins.includes(url.origin))
+    (url.origin !== new URL(policy.releaseRoot).origin &&
+      !policy.auth?.origins.includes(url.origin))
   )
-    throw new EnterpriseRuntimeDownloadError("企业运行时下载地址不受信任");
+    return null;
+  return url;
+}
+
+function verifyEnterpriseRuntimeUrl(input: string, policy: EnterpriseRuntime, base?: string): URL {
+  const url = parseEnterpriseRuntimeUrl(input, policy, base);
+  if (!url) throw new EnterpriseRuntimeDownloadError("企业运行时下载地址不受信任");
   return url;
 }
 
@@ -76,6 +89,7 @@ function createEnterpriseRuntimeFetch(
   kind: EnterpriseRemoteRuntimeRequest["kind"],
 ): RemoteAssetNetworkPort {
   const fetchImpl = resolveRemoteAssetFetch(network);
+  const credentials = policy.auth;
   return {
     async fetch(input, init) {
       const signal = init?.signal ?? new AbortController().signal;
@@ -83,18 +97,19 @@ function createEnterpriseRuntimeFetch(
       for (let hop = 0; hop <= 5; hop += 1) {
         signal.throwIfAborted();
         const targetUrl = verifyEnterpriseRuntimeUrl(url, policy);
-        const isReleaseOrigin = targetUrl.origin === new URL(policy.releaseRoot).origin;
+        const requiresToken =
+          credentials && targetUrl.origin === new URL(policy.releaseRoot).origin;
         let token: string | undefined;
         try {
-          token = isReleaseOrigin ? ((await policy.readToken()) ?? undefined) : undefined;
+          token = requiresToken ? ((await credentials.readToken()) ?? undefined) : undefined;
         } catch {
           throw new EnterpriseRuntimeDownloadError("无法读取企业设置中的下载凭据");
         }
-        if (isReleaseOrigin && !token)
+        if (requiresToken && !token)
           throw new EnterpriseRuntimeDownloadError("请在企业设置中配置运行时下载凭据");
         let auth: EnterpriseRemoteRuntimeRequestAuth | undefined;
         try {
-          auth = await policy.resolveRequestAuth?.({
+          auth = await credentials?.resolveRequestAuth?.({
             kind,
             target,
             url: targetUrl.href,
@@ -110,8 +125,12 @@ function createEnterpriseRuntimeFetch(
         const requestUrl = auth?.url ? verifyEnterpriseRuntimeUrl(auth.url, policy) : targetUrl;
         const headers =
           auth?.headers ??
-          (token
-            ? { [policy.header ?? "authorization"]: policy.header ? token : `Bearer ${token}` }
+          (credentials && token
+            ? {
+                [credentials.header ?? "authorization"]: credentials.header
+                  ? token
+                  : `Bearer ${token}`,
+              }
             : undefined);
         let response: Response;
         try {
@@ -125,7 +144,7 @@ function createEnterpriseRuntimeFetch(
           // Fetch 错误可能带签名 URL。保留取消原因，下载错误只返回固定文本。
           throw new Error("企业运行时制品源请求失败");
         }
-        if (response.status === 401 || response.status === 403) {
+        if (credentials && (response.status === 401 || response.status === 403)) {
           await response.body?.cancel().catch(() => undefined);
           throw new EnterpriseRuntimeDownloadError(
             "企业运行时下载鉴权失败，请检查企业设置中的下载凭据",
@@ -177,7 +196,7 @@ function readDescriptor(
       `Source Server descriptor version mismatch: expected ${ZCODE_VERSION}, received ${descriptor.version}`,
     );
   }
-  if (enterprise) {
+  if (enterprise?.auth) {
     for (const archive of descriptor.archives) {
       for (const rawUrl of archive.urls) {
         const url = verifyEnterpriseRuntimeUrl(rawUrl, enterprise, enterprise.releaseRoot);
@@ -198,12 +217,25 @@ function findArchive(
   return archive;
 }
 
-function resolveArchiveUrls(releaseBases: string[], archive: SourceServerReleaseArchive): string[] {
+function resolveArchiveUrls(
+  releaseBases: string[],
+  archive: SourceServerReleaseArchive,
+  enterprise?: EnterpriseRuntime,
+): string[] {
   const absolute = archive.urls.filter((url) => /^https?:\/\//u.test(url));
   const relative = archive.urls.filter((url) => !/^https?:\/\//u.test(url));
-  return Array.from(
-    new Set([...absolute, ...buildReleaseAssetUrlCandidates(releaseBases, relative)]),
-  );
+  const urls = [...absolute, ...buildReleaseAssetUrlCandidates(releaseBases, relative)];
+  if (!enterprise) return [...new Set(urls)];
+
+  // 匿名镜像可沿用官方清单。绝对地址曾优先于镜像内的相对地址，导致 SSH 安装直接请求官方 CDN。
+  // 统一筛选本机和目标机使用的候选，缓存清单也走这里。
+  const trusted = new Set<string>();
+  for (const candidate of urls) {
+    const url = parseEnterpriseRuntimeUrl(candidate, enterprise);
+    if (url) trusted.add(url.href);
+  }
+  if (!trusted.size) throw new EnterpriseRuntimeDownloadError("企业运行时下载地址不受信任");
+  return [...trusted];
 }
 
 async function writeTextAtomic(path: string, text: string): Promise<void> {
@@ -392,8 +424,9 @@ async function resolveReleaseAsset(
     remoteTarget.kind === "ssh"
       ? normalizeRemoteAssetInstallMode(remoteTarget.assetInstallMode)
       : "local-download-upload";
-  const enterprise = remoteTarget.kind === "ssh" ? options.enterpriseRuntime : undefined;
-  if (enterprise && installMode === "remote-download" && !options.metadataOnly) {
+  const policy = remoteTarget.kind === "ssh" ? options.enterpriseRuntime : undefined;
+  const enterprise = policy === "disabled" ? undefined : policy;
+  if (enterprise?.auth && installMode === "remote-download" && !options.metadataOnly) {
     // 企业下载凭据只属于本机 Host，不能从安装候选 URL 传给 SSH 目标机。
     throw new EnterpriseRuntimeDownloadError("企业运行时需要鉴权，请切换为本机下载后上传");
   }
@@ -449,6 +482,8 @@ async function resolveReleaseAsset(
     }
   }
 
+  if (policy === "disabled") throw new EnterpriseRuntimeDownloadError("企业未配置运行时制品源");
+
   const resolvedDescriptor = await resolveRemoteDescriptor(
     remoteAssets,
     cacheRoot,
@@ -459,14 +494,18 @@ async function resolveReleaseAsset(
     enterprise,
   );
   const archive = findArchive(resolvedDescriptor.descriptor, target);
-  const urls = resolveArchiveUrls(resolvedDescriptor.releaseBases, archive);
+  const urls = resolveArchiveUrls(resolvedDescriptor.releaseBases, archive, enterprise);
+  const releaseUrls = enterprise?.auth ? [] : urls;
   if (installMode === "remote-download" || options.metadataOnly) {
     return {
       target,
       version: ZCODE_VERSION,
       sha256: archive.sha256,
       sizeBytes: archive.sizeBytes,
-      urls: enterprise ? [] : urls,
+      urls: releaseUrls,
+      ...(enterprise && installMode === "remote-download" && !options.metadataOnly
+        ? { disallowRemoteRedirects: true }
+        : {}),
     };
   }
   if (!cacheRoot)
@@ -485,6 +524,6 @@ async function resolveReleaseAsset(
     version: ZCODE_VERSION,
     sha256: archive.sha256,
     sizeBytes: archive.sizeBytes,
-    urls: enterprise ? [] : urls,
+    urls: releaseUrls,
   };
 }

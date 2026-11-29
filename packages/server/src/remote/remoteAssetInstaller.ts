@@ -96,6 +96,7 @@ function buildStaleRemoteStagingCleanupCommand(parentDir: string, patterns: stri
 export function buildRemoteArtifactDownloadCommand(params: {
   tool: RemoteDownloadTool;
   urls: string[];
+  disallowRedirects?: boolean;
   outputPath: string;
   progressLabel: string;
   totalBytes?: number | null;
@@ -110,16 +111,19 @@ export function buildRemoteArtifactDownloadCommand(params: {
   const attempts = params.urls.map((url) => {
     const quotedOutputPath = quotePosixPathArg(params.outputPath);
     if (params.tool === "curl") {
+      // 关闭 curlrc 和 URL 通配展开，目标机只请求 Host 校验过的企业候选，收到重定向即失败。
+      const curlOptions = params.disallowRedirects ? "-q -fL --max-redirs 0 --globoff" : "-fL";
       return buildRemoteArtifactDownloadAttempt({
-        downloadCommand: `curl -fL --retry 2 --connect-timeout 20 -o ${quotedOutputPath} ${quotePosixPathArg(url)}`,
+        downloadCommand: `curl ${curlOptions} --retry 2 --connect-timeout 20 -o ${quotedOutputPath} ${quotePosixPathArg(url)}`,
         outputPath: params.outputPath,
         progressLabel: params.progressLabel,
         expectedSha256: shouldVerifyChecksum ? params.expectedSha256 : undefined,
         sha256Tool: shouldVerifyChecksum ? params.sha256Tool : undefined,
       });
     }
+    const wgetOptions = params.disallowRedirects ? " --max-redirect=0 --no-hsts" : "";
     return buildRemoteArtifactDownloadAttempt({
-      downloadCommand: `wget --tries=3 --timeout=20 -O ${quotedOutputPath} ${quotePosixPathArg(url)}`,
+      downloadCommand: `wget${wgetOptions} --tries=3 --timeout=20 -O ${quotedOutputPath} ${quotePosixPathArg(url)}`,
       outputPath: params.outputPath,
       progressLabel: params.progressLabel,
       expectedSha256: shouldVerifyChecksum ? params.expectedSha256 : undefined,
