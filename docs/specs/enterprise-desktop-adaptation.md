@@ -14,9 +14,11 @@
 | 模型 Provider  | Host 凭据与 Provider Registry、内嵌 Agent 模型请求 | [模型 Provider](./enterprise-desktop-adaptation/model-provider.md)              |
 | GitLab 市场    | 内嵌 Agent 的市场注册与取件                        | [插件市场](./enterprise-desktop-adaptation/marketplace.md)                      |
 | 应用更新       | Desktop Main 清单、强更检查与下载                  | [应用更新](./enterprise-desktop-adaptation/updates.md)                          |
+| SSH 运行时下载 | Window Host 的 Source Server 发布解析与安装         | [SSH 运行时下载](./enterprise-desktop-adaptation/ssh-runtime-download.md)       |
 | Bot Channel    | Host Bot 服务与渠道 Worker                         | [Bot Channel](./enterprise-desktop-adaptation/bot-channel.md)                   |
 | 文档入口       | Main 与 Renderer 的帮助动作                        | [产品文档](./enterprise-desktop-adaptation/documentation.md)                    |
 | 问题反馈       | Main 与 Renderer 的反馈动作、Host 反馈服务         | [问题反馈](./enterprise-desktop-adaptation/feedback.md)                         |
+| 企业设置       | 本机设置页、Window Host 凭据服务                    | [企业设置](./enterprise-desktop-adaptation/settings.md)                          |
 | 功能与入口显隐 | Main、Host、Renderer 与内嵌 Agent 的配置           | [功能可用性与 UI 显隐](./enterprise-desktop-adaptation/feature-availability.md) |
 
 ## 构建合同

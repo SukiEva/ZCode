@@ -18,7 +18,7 @@
 
 - Renderer 在构建菜单、命令、设置标签和推荐列表时读取能力配置。复用现有组件、布局和显隐条件。通用模型设置、本地用量和本地自动化照常展示。
 - Main、Host 和 Agent 使用同一份配置选择动作、资源与服务。关闭一项能力同时停止其官方定时器或加载器。直接动作调用、深链接和旧缓存入口返回功能不可用。Renderer 公开投影不含凭据。
-- 客户端产品参数使用企业构建的本地缺省配置。市场、模型和更新使用各自声明的企业源。SSH 运行时资产根由 `publicConfig.remoteRuntimeReleaseRoot` 配置，现有加载器按版本寻找清单及制品。预装工具下载根由 `publicConfig.preinstalledToolsBaseUrl` 配置。这两个来源缺省时均关闭。
+- 客户端产品参数使用企业构建的本地缺省配置。市场、模型和更新使用各自声明的企业源。[SSH 运行时下载](./ssh-runtime-download.md)可配置发行根和请求鉴权。可编辑字段集中在[企业设置](./settings.md)。预装工具下载根由 `publicConfig.preinstalledToolsBaseUrl` 配置。两个下载来源缺省时均关闭。
 
 现有入口见[Root](../../../packages/ui/src/Root.tsx)、[设置页](../../../packages/ui/src/SettingsPage.tsx)、[命令面板](../../../packages/ui/src/quickpick/quickPickCommands.ts)、[原生菜单](../../../packages/desktop/src/main/desktopApplicationMenu.ts)与[服务装配](../../../packages/services/src/node.ts)。
 

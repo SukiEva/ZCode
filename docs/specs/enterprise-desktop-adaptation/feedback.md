@@ -14,6 +14,8 @@
 
 应用内适配器使用现有反馈类型。创建接收 `CreateFeedbackTicketInput` 及 `operationId`，返回 `FeedbackTicketDetail`。列表、详情与评论接收现有查询或工单 ID，分别返回列表、工单与评论模型。附件接收工单 ID、类型、用户确认的已选文件或内容、取消信号和进度回调，返回 `FeedbackAttachment`。
 
+企业 GitLab 反馈使用 `publicConfig.feedback: { "mode": "link", "url": "https://gitlab.example.com/desktop/support/-/work_items/new" }`。使用目标 GitLab 实例的新建 Issue 完整 HTTPS 地址。系统浏览器负责 GitLab 登录、项目授权和 Issue 提交，模板由企业项目维护。企业设置复用同一反馈动作，用户可自行选择提交材料。Host 只在 `embedded` 模式启用应用内后端，链接与禁用模式的直接工单调用返回功能不可用。
+
 ## 状态与时序
 
 - Host 继续提供 `IFeedbackService`，负责设备信息、日志准备、提交状态、取消与上传进度。企业适配器执行工单和制品服务的请求协议。
