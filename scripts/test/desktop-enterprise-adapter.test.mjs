@@ -46,7 +46,7 @@ test("resolves role files but projects only public config to bundles", async (t)
     createDesktopEnterpriseDefines(adapter).__ZCODE_DESKTOP_ENTERPRISE__,
   );
   assert.equal(projected.appId, fixture.manifest.appId);
-  assert.equal(projected.documentation, fixture.manifest.publicConfig.documentation);
+  assert.equal(projected.documentation, new URL(fixture.manifest.publicConfig.documentation).href);
   assert.equal(projected.entries, undefined);
   assert.match(adapter.digest, /^[a-f\d]{64}$/);
   await writeFile(fixture.entry, "export const enterpriseHost = { changed: true };");
@@ -72,4 +72,29 @@ test("rejects missing entry files and paths outside the enterprise package", asy
   fixture.manifest.entries.main = "../outside.ts";
   await fixture.save();
   await assert.rejects(fixture.load(), /entries.main/);
+});
+
+test("validates configured capabilities and projects no unrecognized public keys", async (t) => {
+  const fixture = await createFixture(t);
+  fixture.manifest.publicConfig.updates = true;
+  await fixture.save();
+  await assert.rejects(fixture.load(), /entries.main/);
+  fixture.manifest.publicConfig.updates = false;
+  fixture.manifest.publicConfig.feedback = { mode: "link", url: "file:///tmp/example" };
+  await fixture.save();
+  await assert.rejects(fixture.load(), /publicConfig.feedback.url/);
+  fixture.manifest.publicConfig.feedback = { mode: "link", url: "https://issues.example.test" };
+  fixture.manifest.publicConfig.unknown = "fixture-only";
+  fixture.manifest.publicConfig.marketplaces = [
+    { id: "private", source: "git", url: "https://git.example.test/plugins.git" },
+    { id: "private", source: "url", url: "https://git.example.test/index.json" },
+  ];
+  await fixture.save();
+  await assert.rejects(fixture.load(), /Duplicate or reserved/);
+  fixture.manifest.publicConfig.marketplaces.pop();
+  await fixture.save();
+  const { publicConfig } = await fixture.load();
+  assert.equal(publicConfig.unknown, undefined);
+  assert.equal(publicConfig.feedback.mode, "link");
+  assert.equal(publicConfig.marketplaces[0].source, "git");
 });

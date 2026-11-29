@@ -19,10 +19,55 @@ export interface DesktopEnterpriseConfig {
   readonly appId: string;
   readonly productName: string;
   readonly protocol: string;
+  readonly documentation?: DesktopEnterpriseLink;
+  readonly community?: DesktopEnterpriseLink;
+  readonly marketplaces?: readonly DesktopEnterpriseMarketplace[];
+  readonly modelProviders?: Readonly<Record<string, string>>;
+  readonly updates?: boolean;
+  readonly botChannel?: { readonly id: string; readonly name: string };
+  readonly preinstalledToolsBaseUrl?: string;
+  readonly feedback?:
+    | { readonly mode: "embedded" | "disabled" }
+    | { readonly mode: "link"; readonly url: DesktopEnterpriseLink };
+}
+
+export interface DesktopEnterpriseMarketplace {
+  readonly id: string;
+  readonly name: string;
+  readonly source: "git" | "url";
+  readonly url: string;
+  readonly ref?: string;
+  readonly origins?: readonly string[];
+}
+
+export type DesktopEnterpriseLink =
+  | string
+  | { readonly default?: string; readonly locales?: Readonly<Record<string, string>> };
+
+export function resolveDesktopEnterpriseLink(
+  value: DesktopEnterpriseLink | undefined,
+  locale: string,
+): string | undefined {
+  if (typeof value === "string") return value;
+  return value?.locales?.[locale] ?? value?.default;
+}
+
+export function isDesktopFeedbackAvailable(locale: string): boolean {
+  if (!desktopEnterpriseConfig) return true;
+  const feedback = desktopEnterpriseConfig.feedback;
+  return (
+    feedback?.mode === "embedded" ||
+    (feedback?.mode === "link" && Boolean(resolveDesktopEnterpriseLink(feedback.url, locale)))
+  );
 }
 
 export const desktopEnterpriseConfig =
   typeof __ZCODE_DESKTOP_ENTERPRISE__ === "undefined" ? undefined : __ZCODE_DESKTOP_ENTERPRISE__;
+
+// 官方构建用空角色，企业构建在各自的 bundler 入口静态替换为清单指定的模块。
+export const enterpriseMain: unknown = undefined;
+export const enterpriseHost: unknown = undefined;
+export const enterpriseAgent: unknown = undefined;
 
 export function normalizeZCodeEnv(value: string | undefined): ZCodeEnv {
   return value?.trim().toLowerCase() === "production" ? "production" : "test";

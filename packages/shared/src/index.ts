@@ -95,11 +95,17 @@ export {
   ZCODE_TELEMETRY_REPORT_ENDPOINT,
   ZCODE_AUTO_UPDATE_ENABLED,
   desktopEnterpriseConfig,
+  resolveDesktopEnterpriseLink,
+  isDesktopFeedbackAvailable,
   mapZCodeEnvToArmsRumEnv,
   normalizeZCodeEnv,
   normalizeZCodeProductFlavor,
 } from "./env.js";
-export type { DesktopEnterpriseConfig } from "./env.js";
+export type {
+  DesktopEnterpriseConfig,
+  DesktopEnterpriseLink,
+  DesktopEnterpriseMarketplace,
+} from "./env.js";
 export * from "./errors.js";
 export {
   USER_INSTRUCTIONS_MAX_BYTES,

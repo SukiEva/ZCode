@@ -36,6 +36,71 @@ async function readEntry(directory, rawEntry, role) {
   }
 }
 
+function readLinkUrl(value, field) {
+  const url = readString(value, field);
+  const parsed = new URL(url);
+  if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new Error(`Enterprise desktop adapter has invalid ${field}`);
+  }
+  return parsed.href;
+}
+
+function readLink(value, field) {
+  if (typeof value === "string") return readLinkUrl(value, field);
+  const link = readObject(value, field);
+  return {
+    ...(link.default === undefined ? {} : { default: readLinkUrl(link.default, field) }),
+    ...(link.locales === undefined
+      ? {}
+      : {
+          locales: Object.fromEntries(
+            Object.entries(readObject(link.locales, `${field}.locales`)).map(([locale, url]) => [
+              locale,
+              readLinkUrl(url, `${field}.locales.${locale}`),
+            ]),
+          ),
+        }),
+  };
+}
+
+function readFeedback(value) {
+  const field = "publicConfig.feedback";
+  const feedback = readObject(value, field);
+  if (feedback.mode === "link")
+    return { mode: feedback.mode, url: readLink(feedback.url, `${field}.url`) };
+  if (feedback.mode === "disabled" || feedback.mode === "embedded") return { mode: feedback.mode };
+  throw new Error(`Enterprise desktop adapter has invalid ${field}.mode`);
+}
+
+function readMarketplaces(value) {
+  if (!Array.isArray(value))
+    throw new Error("Enterprise desktop adapter marketplaces must be an array");
+  const ids = new Set(["zcode-plugins-official", "claude-plugins-official"]);
+  return value.map((entry) => {
+    const item = readObject(entry, "publicConfig.marketplaces");
+    const id = readString(item.id, "marketplace.id", /^[a-z0-9][a-z0-9._-]*$/);
+    if (ids.has(id)) throw new Error(`Duplicate or reserved enterprise marketplace id: ${id}`);
+    ids.add(id);
+    if (item.source !== "git" && item.source !== "url")
+      throw new Error("Invalid enterprise marketplace source");
+    const url = readLinkUrl(item.url, "marketplace.url");
+    const name = readString(item.name ?? id, "marketplace.name");
+    if (item.origins !== undefined && !Array.isArray(item.origins))
+      throw new Error("Enterprise marketplace origins must be an array");
+    const origins = item.origins?.map(
+      (origin) => new URL(readLinkUrl(origin, "marketplace.origins")).origin,
+    );
+    return {
+      id,
+      name,
+      source: item.source,
+      url,
+      ...(origins ? { origins } : {}),
+      ...(item.ref === undefined ? {} : { ref: readString(item.ref, "marketplace.ref") }),
+    };
+  });
+}
+
 export async function loadDesktopEnterpriseAdapter(
   env = process.env,
   { root = repositoryRoot } = {},
@@ -60,6 +125,16 @@ export async function loadDesktopEnterpriseAdapter(
     if (!roles.includes(role)) throw new Error(`Unknown enterprise desktop adapter role: ${role}`);
   }
   const entries = {};
+  const publicConfig =
+    manifest.publicConfig === undefined ? {} : readObject(manifest.publicConfig, "publicConfig");
+  if (publicConfig.updates !== undefined && typeof publicConfig.updates !== "boolean")
+    throw new Error("Enterprise desktop adapter has invalid publicConfig.updates");
+  if (publicConfig.updates && sourceEntries.main === undefined)
+    throw new Error("Enterprise desktop update requires entries.main");
+  const botChannel =
+    publicConfig.botChannel === undefined
+      ? undefined
+      : readObject(publicConfig.botChannel, "publicConfig.botChannel");
   const digest = createHash("sha256").update(source);
   for (const role of roles) {
     if (role !== "host" && sourceEntries[role] === undefined) continue;
@@ -67,12 +142,52 @@ export async function loadDesktopEnterpriseAdapter(
     entries[role] = entry.path;
     digest.update(createHash("sha256").update(entry.contents).digest());
   }
+  const providerConfig =
+    manifest.providerConfig === undefined
+      ? undefined
+      : await readEntry(dirname(manifestPath), manifest.providerConfig, "providerConfig");
+  if (providerConfig) digest.update(createHash("sha256").update(providerConfig.contents).digest());
 
   return {
     publicConfig: {
-      ...(manifest.publicConfig === undefined
+      ...(publicConfig.documentation === undefined
         ? {}
-        : readObject(manifest.publicConfig, "publicConfig")),
+        : { documentation: readLink(publicConfig.documentation, "publicConfig.documentation") }),
+      ...(publicConfig.community === undefined
+        ? {}
+        : { community: readLink(publicConfig.community, "publicConfig.community") }),
+      ...(publicConfig.feedback === undefined
+        ? {}
+        : { feedback: readFeedback(publicConfig.feedback) }),
+      ...(publicConfig.updates === undefined ? {} : { updates: publicConfig.updates }),
+      ...(publicConfig.preinstalledToolsBaseUrl === undefined
+        ? {}
+        : {
+            preinstalledToolsBaseUrl: readLinkUrl(
+              publicConfig.preinstalledToolsBaseUrl,
+              "publicConfig.preinstalledToolsBaseUrl",
+            ),
+          }),
+      ...(botChannel
+        ? {
+            botChannel: {
+              id: readString(botChannel.id, "publicConfig.botChannel.id", /^[a-z][a-z0-9-]*$/),
+              name: readString(botChannel.name, "publicConfig.botChannel.name"),
+            },
+          }
+        : {}),
+      ...(publicConfig.marketplaces === undefined
+        ? {}
+        : { marketplaces: readMarketplaces(publicConfig.marketplaces) }),
+      ...(publicConfig.modelProviders === undefined
+        ? {}
+        : {
+            modelProviders: Object.fromEntries(
+              Object.entries(
+                readObject(publicConfig.modelProviders, "publicConfig.modelProviders"),
+              ).map(([id, url]) => [id, readLinkUrl(url, `publicConfig.modelProviders.${id}`)]),
+            ),
+          }),
       id,
       version,
       appId,
@@ -80,6 +195,7 @@ export async function loadDesktopEnterpriseAdapter(
       protocol,
     },
     entries,
+    providerConfigFile: providerConfig?.path,
     digest: digest.digest("hex"),
   };
 }

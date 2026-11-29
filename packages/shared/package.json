@@ -8,6 +8,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./runtime-env": "./src/runtimeEnv.ts",
+    "./enterprise-main": "./src/env.ts",
+    "./enterprise-host": "./src/env.ts",
+    "./enterprise-agent": "./src/env.ts",
     "./test-ids": "./src/test-ids.ts",
     "./mcp": "./src/mcp.ts",
     "./runtime-tool-runtime": "./src/runtime-tool-runtime.ts",
