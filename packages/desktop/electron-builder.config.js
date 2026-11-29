@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { HELPER_APP_NAME } from "@zcode/zcode-cua/broker/helperConstants";
 import { runCommand, runCommandAndReadStdout } from "../../scripts/spawn-command.mjs";
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
+import { loadDesktopEnterpriseAdapter } from "../../scripts/desktop-enterprise-adapter.mjs";
 import { noticesFileName, stageElectronNotices } from "../../scripts/third-party-notices.mjs";
 import { resolveNativeSearchReleasePlan } from "../../scripts/native-search-tools-config.mjs";
 import { getBuildMetadata } from "./scripts/build-metadata.mjs";
@@ -58,10 +59,20 @@ const targetPlatform = getTargetPlatform();
 const shouldPackageWindowsBrowserImportHelper =
   targetPlatform.os === "win32" && process.env.ZCODE_ENABLE_WINDOWS_BROWSER_IMPORT === "1";
 const builtinProviderConfig = await loadBuiltinProviderConfig();
-const desktopProductIdentity = resolveDesktopProductIdentity({
+const builtinDesktopIdentity = resolveDesktopProductIdentity({
   ...process.env,
   ZCODE_ENV: builtinProviderConfig.environment,
 });
+const enterpriseConfig = (await loadDesktopEnterpriseAdapter())?.publicConfig;
+const desktopProductIdentity = enterpriseConfig
+  ? {
+      ...builtinDesktopIdentity,
+      appId: enterpriseConfig.appId,
+      productName: enterpriseConfig.productName,
+      linuxExecutableName: `zcode-${enterpriseConfig.id}`,
+      linuxPackageName: `zcode-${enterpriseConfig.id}`,
+    }
+  : builtinDesktopIdentity;
 const nativeSearchReleasePlan = resolveNativeSearchReleasePlan({
   platform: targetPlatform.os,
   arch: targetPlatform.arch,
@@ -968,7 +979,7 @@ export default {
       // 协议处理器的展示名之前使用小写 scheme，打包产物里的协议描述无法体现产品名。
       // 展示名跟随安装包身份；scheme 仍保持 zcode，因此两个应用中最后注册者会成为默认 handler。
       name: desktopProductIdentity.productName,
-      schemes: ["zcode"],
+      schemes: [enterpriseConfig?.protocol ?? "zcode"],
     },
   ],
   mac: {

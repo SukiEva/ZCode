@@ -94,10 +94,12 @@ export {
   ZCODE_ARMS_RUM_ENDPOINT,
   ZCODE_TELEMETRY_REPORT_ENDPOINT,
   ZCODE_AUTO_UPDATE_ENABLED,
+  desktopEnterpriseConfig,
   mapZCodeEnvToArmsRumEnv,
   normalizeZCodeEnv,
   normalizeZCodeProductFlavor,
 } from "./env.js";
+export type { DesktopEnterpriseConfig } from "./env.js";
 export * from "./errors.js";
 export {
   USER_INSTRUCTIONS_MAX_BYTES,

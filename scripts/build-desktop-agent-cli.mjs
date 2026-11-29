@@ -8,13 +8,16 @@ import { runCommand } from "./spawn-command.mjs";
 process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ? process.env.NODE_OPTIONS + " " : ""}--max-old-space-size=8192`;
 import { stageDevCuaPluginRuntime } from "./stage-dev-cua-plugin-runtime.mjs";
 import { resolveBuiltinProviderBuildEnvironment } from "./builtin-provider-config.mjs";
+import { loadDesktopEnterpriseAdapter } from "./desktop-enterprise-adapter.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const useTurboBuild = process.env.ZCODE_DESKTOP_AGENT_BUILD_MODE === "turbo";
 const useBootstrapWithRemoteBuild = process.env.ZCODE_BOOTSTRAP_WITH_REMOTE === "1";
+const desktopEnterpriseAdapter = await loadDesktopEnterpriseAdapter();
 const pnpmRunEnv = {
   ...process.env,
   ZCODE_ENV: await resolveBuiltinProviderBuildEnvironment({ root: repoRoot }),
+  ZCODE_DESKTOP_ENTERPRISE_BUILD_DIGEST: desktopEnterpriseAdapter?.digest ?? "",
   // pnpm 11 的 verify-deps-before-run 会在 apps/zcode-cli 子 workspace
   // 执行每个 run 前触发 pnpm install；子 workspace 运行时依赖根仓库 @zcode/shared，
   // 自动 install 无法解析根 workspace 包，导致 dev:desktop:test 和 E2E onPrepare 失败。

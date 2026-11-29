@@ -998,3 +998,6 @@ v2 故意不把字段和方法写死。接口应由实现反馈、失败路径�
 - [x] Tool Contract RFC（见 `tool/README.md` 的实现核对）
 - [x] Provider / Model Capability RFC 基础实现（见 `model/README.md` 的实现核对）
 - [ ] Provider Capability stable schema（network/cache/parallel tool/retry budget）
+# 桌面 Agent 的企业适配构建
+
+桌面 Agent 使用 `ZCODE_DESKTOP_ENTERPRISE_ADAPTER` 选择企业适配包。未设置时使用原版构建。桌面构建协调脚本将清单和角色入口的摘要传给 Turbo 缓存；开始打包时再次核对摘要，输入变化时构建失败。独立 CLI 构建使用自身配置。详见[桌面企业适配规格](../../../../../docs/specs/enterprise-desktop-adaptation.md)。

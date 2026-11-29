@@ -14,6 +14,10 @@ const { loadBuiltinProviderConfig } = await import(
 const { resolveBuildTimeConfig, createBuildTimeConfigDefines } = await import(
   pathToFileURL(resolve(import.meta.dirname, "../../scripts/build-time-config.mjs")).href
 );
+const { loadDesktopEnterpriseAdapter, createDesktopEnterpriseDefines } = await import(
+  pathToFileURL(resolve(import.meta.dirname, "../../scripts/desktop-enterprise-adapter.mjs")).href
+);
+const desktopEnterpriseAdapter = await loadDesktopEnterpriseAdapter();
 // 构建期可选能力（ARMS、事件上报、自动更新），见 docs/desktop/build-time-optional-capabilities.md
 const buildTimeConfigDefines = createBuildTimeConfigDefines(
   await resolveBuildTimeConfig(process.env),
@@ -205,6 +209,7 @@ function createSharedDefines() {
     __ZCODE_ENV__: JSON.stringify(zcodeEnv),
     __ZCODE_PRODUCT_FLAVOR__: JSON.stringify(zcodeProductFlavor),
     ...buildTimeConfigDefines,
+    ...createDesktopEnterpriseDefines(desktopEnterpriseAdapter),
     // Computer Use Helper build identity — helperInstaller 读它决定下载哪个 Helper bundle。
     // 缺失时 installer 抛 "Packaged ZCode is missing its embedded Computer Use Helper build identity"。
     // CI 构建时通过 ZCODE_CUA_HELPER_BUILD_ID env 注入；dev 为空串走兜底（dev helper 不走下载）。
@@ -295,6 +300,8 @@ export default defineConfig([
     esbuildOptions(options) {
       applyDesktopTsupEsbuildSecurityOptions(options);
       options.chunkNames = "main/chunk-[hash]";
+      const enterpriseEntry = desktopEnterpriseAdapter?.entries.main;
+      if (enterpriseEntry) options.inject = [...(options.inject ?? []), enterpriseEntry];
     },
     onSuccess: createDevReadyMarkerHook("main"),
     ...desktopTsupBundleSecurityOptions,
@@ -381,6 +388,8 @@ export default defineConfig([
     esbuildOptions(options) {
       applyDesktopTsupEsbuildSecurityOptions(options);
       options.chunkNames = "host/chunk-[hash]";
+      const enterpriseEntry = desktopEnterpriseAdapter?.entries.host;
+      if (enterpriseEntry) options.inject = [...(options.inject ?? []), enterpriseEntry];
     },
     onSuccess: createDevReadyMarkerHook("host"),
     ...desktopTsupBundleSecurityOptions,

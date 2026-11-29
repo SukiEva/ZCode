@@ -5,6 +5,10 @@ import { build } from "esbuild";
 import sharedPackage from "../../../../../packages/shared/package.json" with { type: "json" };
 import { stageBuiltinProviderConfig } from "../../../../../scripts/builtin-provider-config.mjs";
 import { stageThirdPartyNotices } from "../../../../../scripts/third-party-notices.mjs";
+import {
+  createDesktopEnterpriseDefines,
+  loadDesktopEnterpriseAdapter,
+} from "../../../../../scripts/desktop-enterprise-adapter.mjs";
 
 const cliRoot = resolve(import.meta.dirname, "..");
 const projectRoot = resolve(cliRoot, "../..");
@@ -162,11 +166,18 @@ export const buildCli = async ({
   minify = false,
   sourcemap = true,
   env = process.env,
+  desktopAgent = false,
   version = readRootPackageVersion({
     root: rootDirectory,
   }),
 } = {}) => {
   const cliVersion = await version;
+  const desktopEnterprise = desktopAgent ? await loadDesktopEnterpriseAdapter(env) : undefined;
+  const expectedEnterpriseDigest = env.ZCODE_DESKTOP_ENTERPRISE_BUILD_DIGEST;
+  if (desktopAgent && expectedEnterpriseDigest !== undefined &&
+      expectedEnterpriseDigest !== (desktopEnterprise?.digest ?? "")) {
+    throw new Error("Enterprise desktop adapter changed during the Agent build");
+  }
   const outfile = resolve(cliDirectory, "dist/zcode.cjs");
   const sourcemapFile = `${outfile}.map`;
 
@@ -183,6 +194,7 @@ export const buildCli = async ({
     bundle: true,
     define: {
       __CLI_VERSION__: JSON.stringify(cliVersion),
+      ...createDesktopEnterpriseDefines(desktopEnterprise),
     },
     entryPoints: [resolve(cliDirectory, "src/main.ts")],
     // Ink 7 and yoga-layout use top-level await, so the CJS CLI bundle loads the TUI
@@ -193,6 +205,7 @@ export const buildCli = async ({
     // 平台产物并直接报 "No loader is configured for .node"。运行时仍从依赖包加载，
     // SEA 资源由 build-sea 的 native asset 收集阶段单独处理。
     external: resolveBuildExternal(),
+    ...(desktopEnterprise?.entries.agent ? { inject: [desktopEnterprise.entries.agent] } : {}),
     format: "cjs",
     // 桌面 app 集成只内置 zcode.cjs，旧 desktop-agent 构建复用 CLI 调试产物，
     // 未压缩且会留下指向未随包复制的 sourcemap。桌面 agent 模式压缩 JS，同时保留
@@ -224,5 +237,6 @@ export const buildCli = async ({
 
 const entryPath = process.argv[1];
 if (entryPath && import.meta.url === pathToFileURL(entryPath).href) {
-  await buildCli(resolveBuildOptions(process.argv.slice(2)));
+  const args = process.argv.slice(2);
+  await buildCli({ ...resolveBuildOptions(args), desktopAgent: args.includes(desktopAgentBuildFlag) });
 }

@@ -15,6 +15,10 @@ import { resolveDesktopProductFlavor } from "./scripts/desktop-product-identity.
 const { resolveBuildTimeConfig, createBuildTimeConfigDefines } = await import(
   pathToFileURL(resolve(__dirname, "../../scripts/build-time-config.mjs")).href
 );
+const { loadDesktopEnterpriseAdapter, createDesktopEnterpriseDefines } = await import(
+  pathToFileURL(resolve(__dirname, "../../scripts/desktop-enterprise-adapter.mjs")).href
+);
+const desktopEnterpriseAdapter = await loadDesktopEnterpriseAdapter();
 const buildTimeConfigDefines = createBuildTimeConfigDefines(
   await resolveBuildTimeConfig(process.env),
 );
@@ -228,6 +232,7 @@ export default defineConfig(({ command, mode }) => {
       __ZCODE_ENV__: JSON.stringify(zcodeEnv),
       __ZCODE_PRODUCT_FLAVOR__: JSON.stringify(zcodeProductFlavor),
       ...buildTimeConfigDefines,
+      ...createDesktopEnterpriseDefines(desktopEnterpriseAdapter),
       __ZCODE_LOCAL_DEVELOPMENT_RUNTIME__: JSON.stringify(mode !== "production"),
       "import.meta.env.VITE_ZCODE_BASE_URL": JSON.stringify(zcodeEndpointOrigin),
       // 兼容旧 renderer 读取名；新代码统一读 VITE_ZCODE_BASE_URL。

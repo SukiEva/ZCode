@@ -11,6 +11,18 @@ declare const __ZCODE_PRODUCT_FLAVOR__: string;
 declare const __ZCODE_ARMS_RUM_ENDPOINT__: string;
 declare const __ZCODE_TELEMETRY_REPORT_ENDPOINT__: string;
 declare const __ZCODE_AUTO_UPDATE_ENABLED__: boolean;
+declare const __ZCODE_DESKTOP_ENTERPRISE__: DesktopEnterpriseConfig;
+
+export interface DesktopEnterpriseConfig {
+  readonly id: string;
+  readonly version: string;
+  readonly appId: string;
+  readonly productName: string;
+  readonly protocol: string;
+}
+
+export const desktopEnterpriseConfig =
+  typeof __ZCODE_DESKTOP_ENTERPRISE__ === "undefined" ? undefined : __ZCODE_DESKTOP_ENTERPRISE__;
 
 export function normalizeZCodeEnv(value: string | undefined): ZCodeEnv {
   return value?.trim().toLowerCase() === "production" ? "production" : "test";
